@@ -2,6 +2,7 @@ import * as React from "react";
 import {
     Button,
     FluentProvider,
+    Input,
     Link,
     MessageBar,
     MessageBarActions,
@@ -14,7 +15,7 @@ import {
     makeStyles,
     tokens,
 } from "@fluentui/react-components";
-import { DragMode, Kind, PX_PER_DAY, Task, Zoom, byStart, duration, moved, parts, span, ticks } from "./gantt";
+import { DragMode, Kind, PX_PER_DAY, Task, ZOOMS, Zoom, bounds, byStart, duration, elbow, fitZoom, isLate, links, matches, moved, normalId, parts, pctAt, span, ticks } from "./gantt";
 
 export interface Notice {
     intent: "success" | "error" | "info";
@@ -27,8 +28,12 @@ export interface GanttProps {
     groups: string[];
     grouped: boolean;
     zoom: Zoom;
+    /** Start in Fit: pick the zoom once the chart knows how wide it is. */
+    startFit?: boolean;
     today: number;
     editable: boolean;
+    hasProgress: boolean;
+    progressEditable: boolean;
     startKind: Kind;
     endKind?: Kind;
     loading: boolean;
@@ -43,6 +48,7 @@ export interface GanttProps {
     onZoom: (z: Zoom) => void;
     onOpen: (id: string) => void;
     onCommit: (id: string, mode: DragMode, days: number) => void;
+    onProgress: (id: string, pct: number) => void;
     onDismiss: () => void;
     onLoadMore: () => void;
 }
@@ -68,6 +74,7 @@ const useStyles = makeStyles({
     root: { display: "flex", flexDirection: "column", gap: "8px", minHeight: "240px", minWidth: 0, backgroundColor: tokens.colorNeutralBackground1 },
     toolbar: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" },
     zoom: { display: "flex", gap: "2px" },
+    search: { width: "180px" },
     legend: { display: "flex", gap: "12px", flexWrap: "wrap", marginLeft: "auto", alignItems: "center" },
     chip: { display: "inline-flex", alignItems: "center", gap: "6px", fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground2 },
     swatch: { width: "12px", height: "12px", borderRadius: tokens.borderRadiusSmall },
@@ -117,7 +124,9 @@ const useStyles = makeStyles({
         textOverflow: "ellipsis",
     },
     nameText: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
-    groupName: { fontWeight: tokens.fontWeightSemibold, backgroundColor: tokens.colorNeutralBackground2 },
+    groupName: { fontWeight: tokens.fontWeightSemibold, backgroundColor: tokens.colorNeutralBackground2, padding: 0 },
+    groupButton: { justifyContent: "flex-start", width: "100%", height: "100%", minWidth: 0, fontWeight: tokens.fontWeightSemibold, paddingLeft: "4px" },
+    chevron: { width: "16px", height: "16px", flexShrink: 0, transitionProperty: "transform", transitionDuration: tokens.durationFast },
     lane: { position: "relative", flexGrow: 1 },
     bar: {
         position: "absolute",
@@ -142,12 +151,31 @@ const useStyles = makeStyles({
         height: `${ROW_H}px`,
         display: "flex",
         alignItems: "center",
+        gap: "6px",
         whiteSpace: "nowrap",
         fontSize: tokens.fontSizeBase200,
         color: tokens.colorNeutralForeground2,
         pointerEvents: "none",
     },
+    lateTag: {
+        fontSize: tokens.fontSizeBase100,
+        fontWeight: tokens.fontWeightSemibold,
+        color: tokens.colorPaletteRedForeground1,
+        textTransform: "uppercase",
+    },
     progress: { position: "absolute", left: 0, bottom: 0, height: "4px", pointerEvents: "none" },
+    knob: {
+        position: "absolute",
+        bottom: "-1px",
+        width: "10px",
+        height: "10px",
+        marginLeft: "-5px",
+        borderRadius: "50%",
+        boxSizing: "border-box",
+        backgroundColor: tokens.colorNeutralBackground1,
+        cursor: "ew-resize",
+        zIndex: 1,
+    },
     handle: { position: "absolute", top: 0, bottom: 0, width: "8px", cursor: "ew-resize" },
     diamond: {
         position: "absolute",
@@ -177,20 +205,58 @@ const useStyles = makeStyles({
         pointerEvents: "none",
         transform: "translateY(-100%)",
     },
+    card: {
+        position: "absolute",
+        zIndex: 6,
+        minWidth: "200px",
+        maxWidth: "320px",
+        padding: "10px 12px",
+        borderRadius: tokens.borderRadiusMedium,
+        backgroundColor: tokens.colorNeutralBackground1,
+        boxShadow: tokens.shadow16,
+        display: "flex",
+        flexDirection: "column",
+        gap: "2px",
+        fontSize: tokens.fontSizeBase200,
+        color: tokens.colorNeutralForeground2,
+        pointerEvents: "none",
+        whiteSpace: "normal",
+    },
+    cardTitle: { fontWeight: tokens.fontWeightSemibold, color: tokens.colorNeutralForeground1, fontSize: tokens.fontSizeBase300 },
     footer: { display: "flex", flexDirection: "column", gap: "2px", color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200 },
     center: { display: "flex", alignItems: "center", justifyContent: "center", padding: "24px" },
 });
 
 interface Drag {
     id: string;
-    mode: DragMode;
+    mode: DragMode | "progress";
     days: number;
+    pct?: number;
     x0?: number;
+    /** For the progress knob: where the bar is on screen. */
+    barLeft?: number;
+    barWidth?: number;
     moved?: boolean;
     keys?: boolean;
 }
 
-type Line = { kind: "group"; name: string; colour: number; start?: number; end?: number; count: number } | { kind: "task"; task: Task; colour: number };
+type TaskLine = { kind: "task"; task: Task; colour: number };
+type GroupLine = { kind: "group"; key: string; name: string; colour: number; start?: number; end?: number; count: number; open: boolean };
+type Line = GroupLine | TaskLine;
+
+const Chevron: React.FC<{ open: boolean; className: string }> = ({ open, className }) => (
+    <svg className={className} viewBox="0 0 16 16" aria-hidden="true" style={{ transform: open ? "rotate(90deg)" : undefined }}>
+        <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+);
+const SearchIcon: React.FC = () => (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="m10.5 10.5 3.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+);
+
+let instances = 0;
 
 export const GanttView: React.FC<GanttProps> = (p) => {
     const st = useStyles();
@@ -202,8 +268,13 @@ export const GanttView: React.FC<GanttProps> = (p) => {
     dragRef.current = drag;
     const keyTimer = React.useRef<number>();
     const [focusId, setFocusId] = React.useState<string>();
+    const [hoverId, setHoverId] = React.useState<string>();
+    const [query, setQuery] = React.useState("");
+    const [closed, setClosed] = React.useState<Set<string>>(() => new Set());
     const centre = React.useRef<number>();
+    const toStart = React.useRef<number>();
     const placed = React.useRef(false);
+    const uid = React.useMemo(() => `kai-gantt-${++instances}`, []);
 
     const { from, to } = React.useMemo(() => span(p.tasks, p.today, p.zoom), [p.tasks, p.today, p.zoom]);
     const head = React.useMemo(() => ticks(from, to, p.zoom, p.locale), [from, to, p.zoom, p.locale]);
@@ -224,36 +295,54 @@ export const GanttView: React.FC<GanttProps> = (p) => {
         const d = duration(t, timed);
         return [d.days ? count("Days", d.days) : "", d.hours ? count("Hours", d.hours) : ""].filter(Boolean).join(" ") || count("Hours", 0);
     };
-    const describe = (t: { name: string; start: number; end: number; milestone: boolean; progress?: number; group?: string }) => {
-        if (t.milestone) return s("Milestone_Label").replace("{0}", t.name).replace("{1}", show(t.start));
-        const bits = [`${show(t.start)} – ${showEnd(t.end)}`, days(t)];
+
+    const byId = React.useMemo(() => new Map(p.tasks.map((t) => [normalId(t.id), t])), [p.tasks]);
+    const afterNames = (t: Task) => (t.after ?? []).map((a) => byId.get(a)?.name).filter((n): n is string => !!n);
+    const late = (t: Task) => isLate(t, p.today, p.hasProgress);
+
+    const describe = (t: Task) => {
+        const bits: string[] = [];
+        if (t.milestone) bits.push(show(t.start));
+        else bits.push(`${show(t.start)} – ${showEnd(t.end)}`, days(t));
         if (t.progress !== undefined) bits.push(s("Done").replace("{0}", String(Math.round(t.progress))));
         if (t.group) bits.push(t.group);
-        return s("Bar_Label").replace("{0}", t.name).replace("{1}", bits.join(", "));
+        const after = afterNames(t);
+        if (after.length) bits.push(s("After").replace("{0}", after.join(", ")));
+        if (late(t)) bits.push(s("Late_Label"));
+        return t.milestone
+            ? s("Milestone_Label").replace("{0}", t.name).replace("{1}", bits.join(", "))
+            : s("Bar_Label").replace("{0}", t.name).replace("{1}", bits.join(", "));
     };
 
-    // Rows in display order: grouped under headers when a Group column is set, otherwise the view's own order.
+    // Rows in display order: by start date, under group headers when a Group column is set. Search hides rows; closed groups fold.
+    const shown = React.useMemo(() => byStart(p.tasks).filter((t) => matches(t, query)), [p.tasks, query]);
     const lines = React.useMemo<Line[]>(() => {
-        const sorted = byStart(p.tasks);
-        if (!p.grouped) return sorted.map((task) => ({ kind: "task", task, colour: 0 }));
+        if (!p.grouped) return shown.map((task) => ({ kind: "task", task, colour: 0 }));
         const out: Line[] = [];
-        const order = [...p.groups, ""];
-        order.forEach((g, gi) => {
-            const members = sorted.filter((t) => (t.group ?? "") === g);
+        [...p.groups, ""].forEach((g, gi) => {
+            const members = shown.filter((t) => (t.group ?? "") === g);
             if (!members.length) return;
+            const open = !closed.has(g);
             out.push({
                 kind: "group",
+                key: g,
                 name: g || s("No_Group"),
                 colour: gi,
                 count: members.length,
+                open,
                 start: Math.min(...members.map((t) => t.start)),
                 end: Math.max(...members.map((t) => Math.max(t.end, t.start))),
             });
-            for (const task of members) out.push({ kind: "task", task, colour: gi });
+            if (open) for (const task of members) out.push({ kind: "task", task, colour: gi });
         });
         return out;
-    }, [p.tasks, p.groups, p.grouped]);
-    const order = lines.filter((l): l is Extract<Line, { kind: "task" }> => l.kind === "task").map((l) => l.task.id);
+    }, [shown, p.groups, p.grouped, closed]);
+    const order = lines.filter((l): l is TaskLine => l.kind === "task").map((l) => l.task.id);
+    const rowOf = new Map<string, number>();
+    lines.forEach((l, i) => l.kind === "task" && rowOf.set(l.task.id, i));
+    const arrows = React.useMemo(() => links(p.tasks), [p.tasks]);
+    const clashes = arrows.filter((a) => a.clash).length;
+    const hasNext = new Set(arrows.map((a) => a.from));
 
     // Scroll so today (or the zoom's old centre) sits a third of the way in.
     const scrollTo = (day: number, at = 1 / 3) => {
@@ -262,12 +351,16 @@ export const GanttView: React.FC<GanttProps> = (p) => {
         el.scrollLeft = Math.max(0, x(day) - (el.clientWidth - NAME_W) * at);
     };
     React.useLayoutEffect(() => {
-        if (centre.current !== undefined) {
+        if (toStart.current !== undefined) {
+            scrollTo(toStart.current - 1, 0);
+            toStart.current = undefined;
+        } else if (centre.current !== undefined) {
             scrollTo(centre.current, 0.5);
             centre.current = undefined;
         } else if (!placed.current && p.tasks.length) {
             placed.current = true;
-            scrollTo(p.today);
+            if (p.startFit) fit();
+            else scrollTo(p.today);
         }
     });
     const changeZoom = (z: Zoom) => {
@@ -275,20 +368,40 @@ export const GanttView: React.FC<GanttProps> = (p) => {
         if (el) centre.current = from + (el.scrollLeft + (el.clientWidth - NAME_W) / 2) / px;
         p.onZoom(z);
     };
+    const fit = () => {
+        const room = (scroller.current?.clientWidth ?? 900) - NAME_W - 4;
+        const z = fitZoom(p.tasks, p.today, room);
+        toStart.current = bounds(p.tasks, p.today).lo;
+        if (z === p.zoom) scrollTo(toStart.current - 1, 0);
+        p.onZoom(z);
+    };
 
     // --- dragging ------------------------------------------------------------------------------
-    const start = (e: React.PointerEvent, id: string, mode: DragMode) => {
+    const start = (e: React.PointerEvent, id: string, mode: DragMode | "progress") => {
         if (e.button !== 0) return;
         e.stopPropagation();
         (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
         setFocusId(id);
-        setDrag({ id, mode, days: 0, x0: e.clientX, moved: false });
+        setHoverId(undefined);
+        const d: Drag = { id, mode, days: 0, x0: e.clientX, moved: false };
+        if (mode === "progress") {
+            const bar = (e.currentTarget as HTMLElement).parentElement!.getBoundingClientRect();
+            d.barLeft = bar.left;
+            d.barWidth = bar.width;
+            d.pct = pctAt(e.clientX - bar.left, bar.width);
+        }
+        setDrag(d);
     };
     const move = (e: React.PointerEvent) => {
         const d = dragRef.current;
         if (!d || d.x0 === undefined) return;
         const dx = e.clientX - d.x0;
         const isMove = d.moved || Math.abs(dx) > 4;
+        if (d.mode === "progress") {
+            const pct = pctAt(e.clientX - (d.barLeft ?? 0), d.barWidth ?? 1);
+            if (isMove !== d.moved || pct !== d.pct) setDrag({ ...d, moved: isMove, pct });
+            return;
+        }
         if (!p.editable) return;
         const n = Math.round(dx / px);
         if (isMove !== d.moved || n !== d.days) setDrag({ ...d, moved: isMove, days: n });
@@ -298,7 +411,10 @@ export const GanttView: React.FC<GanttProps> = (p) => {
         if (!d || d.x0 === undefined) return;
         e.stopPropagation();
         setDrag(undefined);
-        if (!d.moved) p.onOpen(d.id);
+        if (d.mode === "progress") {
+            const t = p.tasks.find((x) => x.id === d.id);
+            if (d.pct !== undefined && Math.round(t?.progress ?? -1) !== d.pct) p.onProgress(d.id, d.pct);
+        } else if (!d.moved) p.onOpen(d.id);
         else if (d.days) p.onCommit(d.id, d.mode, d.days);
     };
 
@@ -306,10 +422,11 @@ export const GanttView: React.FC<GanttProps> = (p) => {
     const flushKeys = () => {
         window.clearTimeout(keyTimer.current);
         const d = dragRef.current;
-        if (d?.keys) {
-            setDrag(undefined);
-            if (d.days) p.onCommit(d.id, d.mode, d.days);
-        }
+        if (!d?.keys) return;
+        setDrag(undefined);
+        if (d.mode === "progress") {
+            if (d.pct !== undefined) p.onProgress(d.id, d.pct);
+        } else if (d.days) p.onCommit(d.id, d.mode, d.days);
     };
     React.useEffect(() => () => window.clearTimeout(keyTimer.current), []);
     const focusBar = (id: string | undefined) => {
@@ -323,8 +440,13 @@ export const GanttView: React.FC<GanttProps> = (p) => {
             if (left < sc.scrollLeft || left > sc.scrollLeft + sc.clientWidth - NAME_W - 40) scrollTo(left / px + from);
         }
     };
+    const later = () => {
+        window.clearTimeout(keyTimer.current);
+        keyTimer.current = window.setTimeout(flushKeys, KEY_SAVE_DELAY);
+    };
     const onKey = (e: React.KeyboardEvent, t: Task) => {
         const i = order.indexOf(t.id);
+        const d = dragRef.current;
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             flushKeys();
@@ -337,17 +459,22 @@ export const GanttView: React.FC<GanttProps> = (p) => {
             e.preventDefault();
             flushKeys();
             p.onOpen(t.id);
+        } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && (e.ctrlKey || e.metaKey) && p.progressEditable && !t.milestone) {
+            e.preventDefault();
+            const step = e.key === "ArrowRight" ? 10 : -10;
+            if (d?.keys && (d.id !== t.id || d.mode !== "progress")) flushKeys();
+            const base = d?.keys && d.id === t.id && d.mode === "progress" ? d.pct ?? 0 : Math.round(t.progress ?? 0);
+            setDrag({ id: t.id, mode: "progress", days: 0, pct: Math.max(0, Math.min(100, Math.round((base + step) / 10) * 10)), keys: true });
+            later();
         } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && p.editable) {
             e.preventDefault();
             const step = e.key === "ArrowRight" ? 1 : -1;
             const mode: DragMode = e.shiftKey && !t.milestone ? "end" : "move";
-            const d = dragRef.current;
-            const days = d?.keys && d.id === t.id && d.mode === mode ? d.days + step : step;
+            const n = d?.keys && d.id === t.id && d.mode === mode ? d.days + step : step;
             if (d?.keys && (d.id !== t.id || d.mode !== mode)) flushKeys();
-            setDrag({ id: t.id, mode, days, keys: true });
-            window.clearTimeout(keyTimer.current);
-            keyTimer.current = window.setTimeout(flushKeys, KEY_SAVE_DELAY);
-        } else if (e.key === "Escape" && dragRef.current) {
+            setDrag({ id: t.id, mode, days: n, keys: true });
+            later();
+        } else if (e.key === "Escape" && d) {
             window.clearTimeout(keyTimer.current);
             setDrag(undefined);
         }
@@ -356,65 +483,94 @@ export const GanttView: React.FC<GanttProps> = (p) => {
     const kinds = { start: p.startKind, end: p.endKind };
     const firstFocusable = focusId && order.includes(focusId) ? focusId : order[0];
 
-    const bar = (t: Task, colour: number) => {
+    /** Where a task is drawn right now: dragged, nudged with keys, or as saved. */
+    const place = (t: Task): Task => {
+        if (!drag || drag.id !== t.id) return t;
+        if (drag.mode === "progress") return drag.pct === undefined ? t : { ...t, progress: drag.pct };
+        return drag.keys || drag.moved ? { ...t, ...moved(t, drag.days, drag.mode, kinds) } : t;
+    };
+
+    const card = (t: Task, left: number, row: number) => {
+        const below = row < lines.length - 4;
+        const after = afterNames(t);
+        return (
+            <div className={st.card} style={{ left: `${Math.max(0, left)}px`, top: below ? `${ROW_H - 2}px` : undefined, bottom: below ? undefined : `${ROW_H - 2}px` }} aria-hidden="true">
+                <span className={st.cardTitle}>{t.name}</span>
+                <span>{t.milestone ? show(t.start) : `${show(t.start)} – ${showEnd(t.end)}`}</span>
+                {!t.milestone && <span>{days(t)}</span>}
+                {t.progress !== undefined && <span>{s("Done").replace("{0}", String(Math.round(t.progress)))}</span>}
+                {t.group && <span>{t.group}</span>}
+                {after.length > 0 && <span>{s("After").replace("{0}", after.join(", "))}</span>}
+                {late(t) && <span className={st.lateTag}>{s("Late")}</span>}
+            </div>
+        );
+    };
+
+    const bar = (t0: Task, colour: number, row: number) => {
         const c = p.grouped ? colours(colour) : colours(0);
-        const live = drag && drag.id === t.id && (drag.keys || drag.moved) ? moved(t, drag.days, drag.mode, kinds) : undefined;
-        const at = live ?? t;
-        const left = x(at.start);
-        const w = Math.max((at.end - at.start) * px, 6);
-        const label = describe({ ...t, ...at });
+        const t = place(t0);
+        const live = t !== t0;
+        const left = x(t.start);
+        const w = Math.max((t.end - t.start) * px, 6);
+        const label = describe(t);
+        const isLateNow = late(t);
         const common = {
             "data-bar": t.id,
             role: "button",
             tabIndex: t.id === firstFocusable ? 0 : -1,
             "aria-label": label,
-            onKeyDown: (e: React.KeyboardEvent) => onKey(e, t),
+            onKeyDown: (e: React.KeyboardEvent) => onKey(e, t0),
             onBlur: flushKeys,
             onFocus: () => setFocusId(t.id),
             onPointerDown: (e: React.PointerEvent) => start(e, t.id, "move"),
             onPointerMove: move,
             onPointerUp: end,
             onPointerCancel: () => setDrag(undefined),
+            onPointerEnter: () => !dragRef.current && setHoverId(t.id),
+            onPointerLeave: () => setHoverId((h) => (h === t.id ? undefined : h)),
         };
-        const focusRing = focusId === t.id ? { boxShadow: `0 0 0 2px ${tokens.colorStrokeFocus2}` } : {};
-        const tip = live && drag?.days ? `${show(at.start)}${t.milestone ? "" : " – " + showEnd(at.end)}` : undefined;
+        const ring = focusId === t.id ? `0 0 0 2px ${tokens.colorStrokeFocus2}` : undefined;
+        const lateRing = isLateNow ? `0 0 0 2px ${tokens.colorPaletteRedBorderActive}` : undefined;
+        const shadow = [ring, lateRing].filter(Boolean).join(", ") || undefined;
+        const moving = live && drag?.mode !== "progress" && (drag?.days ?? 0) !== 0;
+        const tip = moving ? `${show(t.start)}${t.milestone ? "" : " – " + showEnd(t.end)}` : undefined;
+        const hovering = hoverId === t.id && !drag;
+        const tag = isLateNow ? <span className={st.lateTag}>{s("Late")}</span> : null;
         if (t.milestone) {
             return (
                 <>
-                    <div
-                        {...common}
-                        className={st.diamond}
-                        style={{ left: `${left - 8}px`, backgroundColor: c.border, border: `2px solid ${c.border}`, ...focusRing }}
-                        title={label}
-                    />
+                    <div {...common} className={st.diamond} style={{ left: `${left - 8}px`, backgroundColor: c.border, border: `2px solid ${c.border}`, boxShadow: shadow }} />
                     <span className={st.outside} style={{ left: `${left + 14}px` }}>
                         {t.name}
+                        {tag}
                     </span>
                     {tip && <span className={st.drag} style={{ left: `${left - 8}px`, top: "6px" }}>{tip}</span>}
+                    {hovering && card(t, left - 8, row)}
                 </>
             );
         }
         // Names go inside the bar when they fit, beside it when they don't.
         const inside = w >= t.name.length * 6.6 + 18;
+        const showKnob = p.progressEditable && (hovering || focusId === t.id || (drag?.id === t.id && drag.mode === "progress"));
         return (
             <>
                 <div
                     {...common}
                     className={st.bar}
-                    title={label}
                     style={{
                         left: `${left}px`,
                         width: `${w}px`,
                         backgroundColor: c.bg,
                         color: c.fg,
                         border: `1px solid ${c.border}`,
-                        opacity: live ? 0.85 : 1,
-                        ...focusRing,
+                        opacity: moving ? 0.85 : 1,
+                        boxShadow: shadow,
+                        overflow: showKnob ? "visible" : undefined,
                     }}
                 >
                     {inside && <span className={st.barText}>{t.name}</span>}
                     {t.progress !== undefined && (
-                        <span className={st.progress} style={{ width: `${t.progress}%`, backgroundColor: c.border }} />
+                        <span className={st.progress} style={{ width: `${t.progress}%`, backgroundColor: c.border, borderBottomLeftRadius: "4px" }} />
                     )}
                     {p.editable && (
                         <>
@@ -422,24 +578,97 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                             <span className={st.handle} style={{ right: 0 }} onPointerDown={(e) => start(e, t.id, "end")} onPointerMove={move} onPointerUp={end} />
                         </>
                     )}
+                    {showKnob && (
+                        <span
+                            className={st.knob}
+                            title={s("Progress_Knob")}
+                            style={{ left: `${t.progress ?? 0}%`, border: `2px solid ${c.border}` }}
+                            onPointerDown={(e) => start(e, t.id, "progress")}
+                            onPointerMove={move}
+                            onPointerUp={end}
+                        />
+                    )}
                 </div>
-                {!inside && (
-                    <span className={st.outside} style={{ left: `${left + w + 6}px` }}>
-                        {t.name}
+                {(!inside || tag) && (
+                    // Leave room for a dependency arrow leaving the bar end before the name starts.
+                    <span className={st.outside} style={{ left: `${left + w + (hasNext.has(t.id) ? 16 : 6)}px` }}>
+                        {!inside && t.name}
+                        {tag}
                     </span>
                 )}
                 {tip && (
                     <span className={st.drag} style={{ left: `${left}px`, top: "6px" }}>
-                        {tip} ({days(at)})
+                        {tip} ({days(t)})
                     </span>
                 )}
+                {drag?.id === t.id && drag.mode === "progress" && drag.pct !== undefined && (
+                    <span className={st.drag} style={{ left: `${left + (w * drag.pct) / 100 - 14}px`, top: "6px" }}>
+                        {drag.pct}%
+                    </span>
+                )}
+                {hovering && card(t, left, row)}
             </>
         );
     };
 
+    // Dependency arrows, drawn behind the bars, following a bar while it is dragged.
+    const arrowLayer = () => {
+        const drawn = arrows
+            .map((a) => {
+                const fromRow = rowOf.get(a.from);
+                const toRow = rowOf.get(a.to);
+                const ft = p.tasks.find((t) => t.id === a.from);
+                const tt = p.tasks.find((t) => t.id === a.to);
+                if (fromRow === undefined || toRow === undefined || !ft || !tt) return undefined;
+                const f = place(ft);
+                const t = place(tt);
+                const clash = t.start < f.end - 1e-6;
+                const x1 = f.milestone ? x(f.start) + 8 : x(f.end);
+                const x2 = t.milestone ? x(t.start) - 9 : x(t.start);
+                const d = elbow(x1, fromRow * ROW_H + ROW_H / 2, x2, toRow * ROW_H + ROW_H / 2, ROW_H);
+                return { key: a.from + a.to, d, clash };
+            })
+            .filter((a): a is { key: string; d: string; clash: boolean } => !!a);
+        if (!drawn.length) return null;
+        return (
+            <svg
+                aria-hidden="true"
+                width={width}
+                height={lines.length * ROW_H}
+                style={{ position: "absolute", left: `${NAME_W}px`, top: `${HEAD_H}px`, zIndex: 0, pointerEvents: "none", overflow: "visible" }}
+            >
+                <defs>
+                    {["ok", "clash"].map((k) => (
+                        <marker key={k} id={`${uid}-${k}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                            <path d="M0,0 L8,4 L0,8 z" fill={k === "ok" ? tokens.colorNeutralForeground3 : tokens.colorPaletteRedBorderActive} />
+                        </marker>
+                    ))}
+                </defs>
+                {drawn.map((a) => (
+                    <path
+                        key={a.key}
+                        d={a.d}
+                        fill="none"
+                        stroke={a.clash ? tokens.colorPaletteRedBorderActive : tokens.colorNeutralForeground3}
+                        strokeWidth={a.clash ? 1.75 : 1.25}
+                        strokeDasharray={a.clash ? "4 3" : undefined}
+                        markerEnd={`url(#${uid}-${a.clash ? "clash" : "ok"})`}
+                    />
+                ))}
+            </svg>
+        );
+    };
+
     const lanesH = lines.length * ROW_H;
-    const zooms: Zoom[] = ["day", "week", "month"];
-    const zoomKey = { day: "Zoom_Day", week: "Zoom_Week", month: "Zoom_Month" } as const;
+    const zoomKey = { day: "Zoom_Day", week: "Zoom_Week", month: "Zoom_Month", quarter: "Zoom_Quarter" } as const;
+    const toggle = (key: string) =>
+        setClosed((c) => {
+            const n = new Set(c);
+            if (n.has(key)) n.delete(key);
+            else n.add(key);
+            return n;
+        });
+    const notes = clashes ? [...p.notes, count("Clash", clashes)] : p.notes;
 
     return (
         // Pin the width: the host lays controls out with flexbox, where a wide timeline would otherwise stretch the form.
@@ -447,15 +676,31 @@ export const GanttView: React.FC<GanttProps> = (p) => {
             <div className={st.root} style={{ height: p.height ? `${p.height}px` : "520px" }}>
                 <div className={st.toolbar}>
                     <div className={st.zoom} role="group" aria-label={s("Zoom_Label")}>
-                        {zooms.map((z) => (
+                        {ZOOMS.map((z) => (
                             <ToggleButton key={z} size="small" checked={p.zoom === z} appearance={p.zoom === z ? "primary" : "subtle"} onClick={() => changeZoom(z)}>
                                 {s(zoomKey[z])}
                             </ToggleButton>
                         ))}
+                        <Tooltip content={s("Fit_Title")} relationship="description" withArrow>
+                            <Button size="small" appearance="subtle" onClick={fit}>
+                                {s("Zoom_Fit")}
+                            </Button>
+                        </Tooltip>
                     </div>
                     <Button size="small" onClick={() => scrollTo(p.today)}>
                         {s("Today")}
                     </Button>
+                    <Input
+                        size="small"
+                        className={st.search}
+                        type="search"
+                        value={query}
+                        placeholder={s("Search")}
+                        aria-label={s("Search")}
+                        contentBefore={<SearchIcon />}
+                        onChange={(_, d) => setQuery(d.value)}
+                        onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+                    />
                     {p.grouped && (
                         <div className={st.legend}>
                             {[...p.groups, ...(p.tasks.some((t) => !t.group) ? [""] : [])].map((g, i) => (
@@ -491,9 +736,13 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                     <div className={st.center}>
                         <Spinner size="small" />
                     </div>
-                ) : !lines.length ? (
+                ) : !p.tasks.length ? (
                     <div className={st.center}>
                         <Text>{s("Empty")}</Text>
+                    </div>
+                ) : !lines.length ? (
+                    <div className={st.center}>
+                        <Text>{s("No_Match").replace("{0}", query)}</Text>
                     </div>
                 ) : (
                     <div className={st.scroller} ref={scroller}>
@@ -540,9 +789,9 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                                     width: `${width}px`,
                                     height: `${lanesH}px`,
                                     backgroundImage:
-                                        p.zoom === "month"
-                                            ? undefined
-                                            : `repeating-linear-gradient(90deg, transparent 0 ${5 * px}px, ${tokens.colorNeutralBackground3} ${5 * px}px ${7 * px}px)`,
+                                        p.zoom === "day" || p.zoom === "week"
+                                            ? `repeating-linear-gradient(90deg, transparent 0 ${5 * px}px, ${tokens.colorNeutralBackground3} ${5 * px}px ${7 * px}px)`
+                                            : undefined,
                                 }}
                             >
                                 {head.bottom.map((t) => (
@@ -551,14 +800,25 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                                 {p.today >= from && p.today <= to && <span className={st.today} style={{ left: `${x(p.today)}px` }} title={s("Today")} />}
                             </div>
 
+                            {arrowLayer()}
+
                             <div role="list" aria-label={s("Control_Name")}>
-                                {lines.map((l) =>
+                                {lines.map((l, row) =>
                                     l.kind === "group" ? (
-                                        <div key={"g:" + l.name} className={st.row} role="listitem">
-                                            <div className={`${st.name} ${st.groupName}`} title={l.name}>
-                                                <span className={st.nameText}>
-                                                    {l.name} ({l.count})
-                                                </span>
+                                        <div key={"g:" + l.key} className={st.row} role="listitem">
+                                            <div className={`${st.name} ${st.groupName}`}>
+                                                <Button
+                                                    appearance="transparent"
+                                                    className={st.groupButton}
+                                                    aria-expanded={l.open}
+                                                    aria-label={(l.open ? s("Collapse") : s("Expand")).replace("{0}", `${l.name} (${l.count})`)}
+                                                    icon={<Chevron open={l.open} className={st.chevron} />}
+                                                    onClick={() => toggle(l.key)}
+                                                >
+                                                    <span className={st.nameText}>
+                                                        {l.name} ({l.count})
+                                                    </span>
+                                                </Button>
                                             </div>
                                             <div className={st.lane} style={{ width: `${width}px` }}>
                                                 {l.start !== undefined && l.end !== undefined && (
@@ -570,21 +830,21 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                                             </div>
                                         </div>
                                     ) : (
-                                        <div key={l.task.id} className={st.row} role="listitem">
+                                        <div key={l.task.id} className={st.row} role="listitem" style={{ zIndex: hoverId === l.task.id ? 5 : undefined }}>
                                             <div className={st.name} title={l.task.name}>
                                                 <Link
                                                     as="button"
                                                     appearance="subtle"
                                                     tabIndex={-1}
                                                     className={st.nameText}
-                                                    style={{ paddingLeft: p.grouped ? "12px" : undefined }}
+                                                    style={{ paddingLeft: p.grouped ? "20px" : undefined }}
                                                     onClick={() => p.onOpen(l.task.id)}
                                                 >
                                                     {l.task.name}
                                                 </Link>
                                             </div>
                                             <div className={st.lane} style={{ width: `${width}px` }}>
-                                                {bar(l.task, l.colour)}
+                                                {bar(l.task, l.colour, row)}
                                             </div>
                                         </div>
                                     ),
@@ -595,8 +855,11 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                 )}
 
                 <div className={st.footer}>
-                    <span>{p.editable ? s("Edit_Hint") : s("Read_Only_Hint")}</span>
-                    {p.notes.map((n) => (
+                    <span>
+                        {p.editable ? s("Edit_Hint") : s("Read_Only_Hint")}
+                        {p.progressEditable ? " " + s("Edit_Hint_Progress") : ""}
+                    </span>
+                    {notes.map((n) => (
                         <span key={n}>{n}</span>
                     ))}
                     {p.more && (

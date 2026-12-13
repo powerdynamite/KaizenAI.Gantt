@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <manifest>
-  <control namespace="KaizenAI" constructor="Gantt" version="1.0.2"
+  <control namespace="KaizenAI" constructor="Gantt" version="1.1.2"
            display-name-key="Control_Name" description-key="Control_Desc"
            control-type="virtual">
 
@@ -14,6 +14,8 @@
                     of-type-group="numbers" usage="bound" required="false" />
       <property-set name="group" display-name-key="Group_Name" description-key="Group_Desc"
                     of-type-group="labels" usage="bound" required="false" />
+      <property-set name="dependsOn" display-name-key="Depends_Name" description-key="Depends_Desc"
+                    of-type="Lookup.Simple" usage="bound" required="false" />
     </data-set>
 
     <type-group name="dates">
@@ -37,6 +39,8 @@
       <value name="day" display-name-key="Zoom_Day">day</value>
       <value name="week" display-name-key="Zoom_Week">week</value>
       <value name="month" display-name-key="Zoom_Month">month</value>
+      <value name="quarter" display-name-key="Zoom_Quarter">quarter</value>
+      <value name="fit" display-name-key="Zoom_Fit">fit</value>
     </property>
     <property name="allowEdit" display-name-key="Edit_Name" description-key="Edit_Desc"
               of-type="Enum" usage="input" required="false" default-value="yes">
@@ -48,7 +52,7 @@
       <code path="index.ts" order="1" />
       <platform-library name="React" version="16.14.0" />
       <platform-library name="Fluent" version="9.46.2" />
-      <resx path="strings/Gantt.1033.resx" version="1.0.0" />
+      <resx path="strings/Gantt.1033.resx" version="1.1.0" />
     </resources>
 
     <feature-usage>

@@ -2,20 +2,22 @@ import * as React from "react";
 import { webLightTheme } from "@fluentui/react-components";
 import { IInputs, IOutputs } from "./generated/ManifestTypes";
 import { GanttView, Notice } from "./GanttView";
-import { DragMode, Kind, Task, Zoom, buildTasks, dayOf, groupOrder, moved, shifted } from "./gantt";
+import { DragMode, Kind, Task, Zoom, buildTasks, dayOf, groupOrder, moved, progressValue, shifted } from "./gantt";
 
 type Ctx = ComponentFramework.Context<IInputs>;
 type DataSet = ComponentFramework.PropertyTypes.DataSet;
 type Column = ComponentFramework.PropertyHelper.DataSetApi.Column;
+/** Where a bar is drawn while its save and the refresh are on their way. */
+type Spot = { start: number; end: number; progress?: number };
 
 const PAGE_SIZE = 250;
 
 export class Gantt implements ComponentFramework.ReactControl<IInputs, IOutputs> {
     private context: Ctx;
-    private zoom?: Zoom;
+    private zoom?: Zoom | "fit";
     private notice?: Notice;
     /** Where bars were moved to while the save and the refresh are on their way. */
-    private pending = new Map<string, { start: number; end: number }>();
+    private pending = new Map<string, Spot>();
     private tasks: Task[] = [];
 
     public init(context: Ctx): void {
@@ -31,7 +33,7 @@ export class Gantt implements ComponentFramework.ReactControl<IInputs, IOutputs>
         const grid = p.tasks;
         const s = (k: string) => context.resources.getString(k);
         const offset = context.userSettings.getTimeZoneOffsetMinutes(new Date());
-        this.zoom ??= (p.zoom?.raw as Zoom) || "week";
+        this.zoom ??= (p.zoom?.raw as Zoom | "fit") || "week";
 
         const cols = this.columns(grid);
         const startKind = kindOf(cols.start);
@@ -53,6 +55,7 @@ export class Gantt implements ComponentFramework.ReactControl<IInputs, IOutputs>
                         end: cols.end ? r.getValue(cols.end.name) : undefined,
                         progress: prog === null || prog === undefined || prog === "" ? undefined : Number(prog),
                         group: cols.group ? r.getFormattedValue(cols.group.name) ?? "" : undefined,
+                        after: cols.dependsOn ? refIds(r.getValue(cols.dependsOn.name)) : undefined,
                     };
                 }),
                 startKind,
@@ -63,7 +66,8 @@ export class Gantt implements ComponentFramework.ReactControl<IInputs, IOutputs>
             tasks = built.tasks.map((t) => {
                 const want = this.pending.get(t.id);
                 if (!want) return t;
-                if (Math.abs(want.start - t.start) < 1e-6 && Math.abs(want.end - t.end) < 1e-6) {
+                const sameProgress = want.progress === undefined || Math.abs((t.progress ?? -1) - want.progress) < 0.5;
+                if (Math.abs(want.start - t.start) < 1e-6 && Math.abs(want.end - t.end) < 1e-6 && sameProgress) {
                     this.pending.delete(t.id);
                     return t;
                 }
@@ -73,6 +77,7 @@ export class Gantt implements ComponentFramework.ReactControl<IInputs, IOutputs>
             if (built.endBeforeStart) notes.push(plural(s, "Bad_End", built.endBeforeStart));
         }
         this.tasks = tasks;
+        const today = dayOf(new Date(), "datetime", offset) as number;
 
         const editable =
             p.allowEdit?.raw !== "no" &&
@@ -85,8 +90,11 @@ export class Gantt implements ComponentFramework.ReactControl<IInputs, IOutputs>
             tasks,
             groups: groupOrder(tasks),
             grouped: !!cols.group,
-            zoom: this.zoom,
-            today: dayOf(new Date(), "datetime", offset) as number,
+            zoom: this.zoom === "fit" ? "week" : this.zoom,
+            startFit: this.zoom === "fit",
+            today,
+            hasProgress: !!cols.progress,
+            progressEditable: editable && !!cols.progress && !cols.progress.name.includes("."),
             editable,
             startKind,
             endKind,
@@ -107,6 +115,7 @@ export class Gantt implements ComponentFramework.ReactControl<IInputs, IOutputs>
                 if (r) grid.openDatasetItem(r.getNamedReference());
             },
             onCommit: (id, mode, days) => void this.commit(id, mode, days),
+            onProgress: (id, pct) => void this.setProgress(id, pct),
             onDismiss: () => {
                 this.notice = undefined;
                 this.render();
@@ -128,17 +137,18 @@ export class Gantt implements ComponentFramework.ReactControl<IInputs, IOutputs>
     }
 
     /** The view's first column names the bars; the mapped columns come by their alias. */
-    private columns(grid: DataSet): { name?: Column; start?: Column; end?: Column; progress?: Column; group?: Column } {
+    private columns(grid: DataSet): { name?: Column; start?: Column; end?: Column; progress?: Column; group?: Column; dependsOn?: Column } {
         const all = grid.columns ?? [];
         const by = (alias: string) => all.find((c) => c.alias === alias);
         const view = all.filter((c) => c.order >= 0).sort((a, b) => a.order - b.order);
-        const mapped = new Set(["start", "end", "progress", "group"]);
+        const mapped = new Set(["start", "end", "progress", "group", "dependsOn"]);
         return {
             name: view.find((c) => !mapped.has(c.alias)) ?? view[0],
             start: by("start"),
             end: by("end"),
             progress: by("progress"),
             group: by("group"),
+            dependsOn: by("dependsOn"),
         };
     }
 
@@ -181,12 +191,36 @@ export class Gantt implements ComponentFramework.ReactControl<IInputs, IOutputs>
         });
     }
 
-    private async undo(id: string, name: string, before: Record<string, string>, back: { start: number; end: number }): Promise<void> {
+    private async setProgress(id: string, pct: number): Promise<void> {
+        const grid = this.context.parameters.tasks;
+        const col = this.columns(grid).progress;
+        const task = this.tasks.find((t) => t.id === id);
+        const r = grid.records[id];
+        if (!col || !task || !r) return;
+        // Decimal columns keep whatever scale the rows already use: 0–1 if every value is at most 1.
+        const values = grid.sortedRecordIds.map((x) => grid.records[x].getValue(col.name)).filter((v) => v !== null && v !== undefined && v !== "").map(Number);
+        const fractions = values.length > 0 && values.every((v) => v <= 1);
+        const value = progressValue(pct, col.dataType === "Whole.None", fractions);
+        const old = r.getValue(col.name);
+        const s = (k: string) => this.context.resources.getString(k);
+        const where = { start: task.start, end: task.end, progress: pct };
+        await this.save(id, { [col.name]: value }, where, () => ({
+            intent: "success",
+            text: s("Progress_Saved").replace("{0}", task.name).replace("{1}", String(pct)),
+            undo: () =>
+                void this.save(id, { [col.name]: old === "" || old === undefined ? null : old }, { start: task.start, end: task.end, progress: task.progress }, () => ({
+                    intent: "info",
+                    text: s("Undone").replace("{0}", task.name),
+                })),
+        }));
+    }
+
+    private async undo(id: string, name: string, before: Record<string, unknown>, back: Spot): Promise<void> {
         const s = (k: string) => this.context.resources.getString(k);
         await this.save(id, before, back, () => ({ intent: "info", text: s("Undone").replace("{0}", name) }));
     }
 
-    private async save(id: string, change: Record<string, string>, where: { start: number; end: number }, done: () => Notice): Promise<void> {
+    private async save(id: string, change: Record<string, unknown>, where: Spot, done: () => Notice): Promise<void> {
         const grid = this.context.parameters.tasks;
         const s = (k: string) => this.context.resources.getString(k);
         const name = this.tasks.find((t) => t.id === id)?.name ?? "";
@@ -204,6 +238,20 @@ export class Gantt implements ComponentFramework.ReactControl<IInputs, IOutputs>
         }
         this.render();
     }
+}
+
+/** The row ids a lookup points at, however the grid hands the lookup over. */
+function refIds(v: unknown): string[] | undefined {
+    const one = (x: unknown): string | undefined => {
+        if (!x) return undefined;
+        if (typeof x === "string") return x;
+        const id = (x as { id?: unknown }).id;
+        if (typeof id === "string") return id;
+        const guid = (id as { guid?: string } | undefined)?.guid;
+        return typeof guid === "string" ? guid : undefined;
+    };
+    const list = (Array.isArray(v) ? v : [v]).map(one).filter((x): x is string => !!x);
+    return list.length ? list : undefined;
 }
 
 function kindOf(c: Column | undefined): Kind {

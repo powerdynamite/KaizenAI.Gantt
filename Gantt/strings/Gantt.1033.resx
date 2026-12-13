@@ -16,7 +16,7 @@
   <data name="Group_Name" xml:space="preserve"><value>Group</value></data>
   <data name="Group_Desc" xml:space="preserve"><value>Optional. Rows are grouped under this column and coloured by it, for example Owner or Phase.</value></data>
   <data name="Zoom_Name" xml:space="preserve"><value>Starting zoom</value></data>
-  <data name="Zoom_Desc" xml:space="preserve"><value>Days, weeks or months. People can change it on the chart.</value></data>
+  <data name="Zoom_Desc" xml:space="preserve"><value>Days, weeks or months. People can change it on the chart. Fit picks the closest zoom that shows the whole plan.</value></data>
   <data name="Zoom_Day" xml:space="preserve"><value>Days</value></data>
   <data name="Zoom_Week" xml:space="preserve"><value>Weeks</value></data>
   <data name="Zoom_Month" xml:space="preserve"><value>Months</value></data>
@@ -50,5 +50,22 @@
   <data name="Done" xml:space="preserve"><value>{0}% done</value></data>
   <data name="No_Group" xml:space="preserve"><value>(No group)</value></data>
   <data name="Task_Column" xml:space="preserve"><value>Name</value></data>
+  <data name="Depends_Name" xml:space="preserve"><value>Depends on</value></data>
+  <data name="Depends_Desc" xml:space="preserve"><value>Optional. A lookup to the row this one waits for. Draws an arrow, red when this row starts before that one ends.</value></data>
+  <data name="Zoom_Quarter" xml:space="preserve"><value>Quarters</value></data>
+  <data name="Zoom_Fit" xml:space="preserve"><value>Fit</value></data>
+  <data name="Fit_Title" xml:space="preserve"><value>Zoom to show the whole plan</value></data>
+  <data name="Search" xml:space="preserve"><value>Search rows</value></data>
+  <data name="No_Match" xml:space="preserve"><value>No rows match &quot;{0}&quot;.</value></data>
+  <data name="Late" xml:space="preserve"><value>Late</value></data>
+  <data name="Late_Label" xml:space="preserve"><value>late</value></data>
+  <data name="After" xml:space="preserve"><value>After: {0}</value></data>
+  <data name="Clash_One" xml:space="preserve"><value>1 row starts before the row it depends on ends (red arrow).</value></data>
+  <data name="Clash_Many" xml:space="preserve"><value>{0} rows start before the rows they depend on end (red arrows).</value></data>
+  <data name="Expand" xml:space="preserve"><value>Show {0}</value></data>
+  <data name="Collapse" xml:space="preserve"><value>Hide {0}</value></data>
+  <data name="Progress_Knob" xml:space="preserve"><value>Drag to change % done</value></data>
+  <data name="Progress_Saved" xml:space="preserve"><value>{0}: now {1}% done.</value></data>
+  <data name="Edit_Hint_Progress" xml:space="preserve"><value>Drag the knob on a bar to change % done; with a bar focused, Ctrl + arrows change it by 10%.</value></data>
 </root>
 

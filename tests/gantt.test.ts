@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTasks, byStart, dayNum, dayOf, duration, groupOrder, isoWeek, moved, parts, shifted, span, ticks } from "../Gantt/gantt.ts";
+import { buildTasks, byStart, dayNum, dayOf, duration, elbow, fitZoom, groupOrder, isLate, isoWeek, links, matches, moved, parts, pctAt, progressValue, shifted, span, ticks } from "../Gantt/gantt.ts";
 
 const D = (y: number, m: number, d: number) => dayNum(y, m - 1, d);
 
@@ -85,4 +85,68 @@ test("duration: whole days for dates, days and half hours for times", () => {
     assert.deepEqual(duration({ start: 10, end: 13 }, false), { days: 3, hours: 0 });
     assert.deepEqual(duration({ start: 10 + 9 / 24, end: 21 + 17.5 / 24 }, true), { days: 11, hours: 8.5 });
     assert.deepEqual(duration({ start: 10 + 9 / 24, end: 10 + 17.5 / 24 }, true), { days: 0, hours: 8.5 });
+});
+test("quarters: span snaps to quarter starts and ticks read Q1..Q4", () => {
+    const tasks = buildTasks([{ id: "a", name: "A", start: "2026-12-20T00:00:00Z", end: "2027-03-05T00:00:00Z" }], "dateonly", "dateonly", 0).tasks;
+    const q = span(tasks, D(2026, 12, 13), "quarter");
+    assert.deepEqual([parts(q.from).m % 3, parts(q.from).d, parts(q.to).m % 3, parts(q.to).d], [0, 1, 0, 1]);
+    const { top, bottom } = ticks(D(2026, 10, 1), D(2027, 4, 1), "quarter", "en-GB");
+    assert.deepEqual(bottom.map((t) => t.label), ["Q4", "Q1"]);
+    assert.deepEqual(top.map((t) => t.label), ["2026", "2027"]);
+});
+
+test("fit: picks the most detailed zoom that shows the whole plan", () => {
+    const today = D(2026, 12, 13);
+    const short = buildTasks([{ id: "a", name: "A", start: "2026-12-14T00:00:00Z", end: "2026-12-20T00:00:00Z" }], "dateonly", "dateonly", 0).tasks;
+    assert.equal(fitZoom(short, today, 400), "day"); // 7 days + 2 at 36 px
+    assert.equal(fitZoom(short, today, 200), "week");
+    const twoMonths = buildTasks([{ id: "a", name: "A", start: "2026-12-01T00:00:00Z", end: "2027-01-30T00:00:00Z" }], "dateonly", "dateonly", 0).tasks;
+    assert.equal(fitZoom(twoMonths, today, 614), "month");
+    const long = buildTasks([{ id: "a", name: "A", start: "2026-01-01T00:00:00Z", end: "2028-12-31T00:00:00Z" }], "dateonly", "dateonly", 0).tasks;
+    assert.equal(fitZoom(long, today, 600), "quarter");
+});
+
+test("late: only with a Progress column, unfinished and past its end", () => {
+    const t = { id: "a", name: "A", start: 10, end: 12, milestone: false, progress: 50 };
+    assert.equal(isLate(t, 13, true), true);
+    assert.equal(isLate(t, 11, true), false);
+    assert.equal(isLate({ ...t, progress: 100 }, 13, true), false);
+    assert.equal(isLate(t, 13, false), false);
+});
+
+test("links: lookup ids in any case or braces; a task starting too early clashes", () => {
+    const b = buildTasks(
+        [
+            { id: "aaaa-1", name: "Design", start: "2026-12-07T00:00:00Z", end: "2026-12-15T00:00:00Z" },
+            { id: "bbbb-2", name: "Build", start: "2026-12-12T00:00:00Z", end: "2026-12-23T00:00:00Z", after: ["{AAAA-1}"] },
+            { id: "cccc-3", name: "Ship", start: "2026-12-24T00:00:00Z", end: "2026-12-24T00:00:00Z", after: ["bbbb-2", "gone-9"] },
+        ],
+        "dateonly",
+        "dateonly",
+        0,
+    );
+    assert.deepEqual(links(b.tasks), [
+        { from: "aaaa-1", to: "bbbb-2", clash: true },
+        { from: "bbbb-2", to: "cccc-3", clash: false },
+    ]);
+});
+
+test("arrows: straight when there is room, stepping back between rows when not", () => {
+    assert.equal(elbow(100, 17, 140, 51, 34), "M100,17 H108 V51 H140");
+    assert.equal(elbow(100, 17, 90, 51, 34), "M100,17 H108 V34 H82 V51 H90");
+});
+
+test("progress: knob snaps to 5 % and saves in the column's own scale", () => {
+    assert.equal(pctAt(43, 100), 45);
+    assert.equal(pctAt(-5, 100), 0);
+    assert.equal(pctAt(120, 100), 100);
+    assert.equal(progressValue(45, true, false), 45);
+    assert.equal(progressValue(45, false, true), 0.45);
+});
+
+test("search: every word must appear in the name or group", () => {
+    const t = { id: "a", name: "Build Gantt control", start: 0, end: 1, milestone: false, group: "Build" };
+    assert.equal(matches(t, "gantt build"), true);
+    assert.equal(matches(t, "gantt test"), false);
+    assert.equal(matches(t, "  "), true);
 });

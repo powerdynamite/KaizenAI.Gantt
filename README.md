@@ -5,16 +5,25 @@ date columns. Drag a bar to change its dates, click it to open the row.
 
 - **Any table, any view.** Put it on a subgrid or a table's grid, then pick which columns are Start, End,
   Progress and Group. The view's first column names the bars, and the view's filter and sort still apply.
-- **Days, weeks or months.** Switch the zoom on the chart. The "Today" button jumps back to a red line on today.
-  Weekends are shaded.
+- **Days, weeks, months or quarters.** Switch the zoom on the chart, or press **Fit** to see the whole plan at once
+  (it can also be the starting zoom). The "Today" button jumps back to a red line on today. Weekends are shaded.
+- **Dependencies.** Map a "Depends on" lookup (a row of the same table) and arrows join each row to the one it
+  waits for. An arrow turns red and dashed when a row starts before the one it depends on has finished, and
+  the chart counts those clashes underneath. Arrows follow a bar while you drag it.
+- **Late work stands out.** With a Progress column, rows past their end that aren't 100 % done get a red outline
+  and a LATE tag.
+- **Hover card.** Point at a bar to see its dates, length, % done, group and what it comes after.
+- **Search and fold.** Type in the search box to show only matching rows (name or group). Click a group header
+  to fold it away; its summary line stays.
 - **Change dates without opening the row.** Drag a bar to move it, or drag its left or right end to change
   only the start or the end. Each change saves at once, and an **Undo** button appears for it.
 - **Keyboard too.** Tab to the chart, then Up/Down to go from bar to bar. Left/Right moves the focused bar
   by a day; Shift + Left/Right changes its end. Enter opens the row. Screen readers read each bar
   as "Name: 14 Dec 2026 – 20 Dec 2026, 7 days, 40% done, Build."
 - **Groups and progress.** Map a Group column (a choice, lookup, yes/no or text, such as Owner or Phase)
-  to put rows under headers, each with its own colour and a summary line. Map a Progress column (0–100,
-  or 0–1) to show a progress strip along the bottom of each bar.
+  to put rows under headers, each with its own colour and a summary line. Rows and groups run in start date order.
+  Map a Progress column (0–100, or 0–1) to show a progress strip along the bottom of each bar; drag the knob on
+  the strip (or Ctrl + Left/Right on a focused bar) to change % done, with Undo.
 - **Milestones.** A row with no end date, or no End column at all, shows as a diamond.
 - **Says what it left out.** Rows with no start date, or that end before they start, are counted under the chart
   instead of silently disappearing.
@@ -31,14 +40,15 @@ date columns. Drag a bar to change its dates, click it to open the row.
 | End | Date column where each bar ends. Leave it out for milestones only |
 | Progress | Whole number or decimal: percent done |
 | Group | Column to group and colour rows by |
-| Starting zoom | Days, Weeks (default) or Months |
+| Depends on | Lookup to the row this one waits for: draws dependency arrows |
+| Starting zoom | Days, Weeks (default), Months, Quarters or Fit |
 | Allow changing dates | Yes (default) lets people drag bars. No makes the chart read-only. It's also read-only when the form is read-only |
 
 The chart loads up to 250 rows at a time, with a "Load more" link for the rest.
 
 ## Install
 
-Import `KaizenAI_Gantt_1_0_0_managed.zip` from the release, then add the control to a subgrid on a form
+Import `KaizenAI_Gantt_1_1_2_managed.zip` from the release, then add the control to a subgrid on a form
 (or to a table's views) and map the columns.
 
 Changing dates needs write access to the rows. If a save is refused (security, a business rule, a plugin),

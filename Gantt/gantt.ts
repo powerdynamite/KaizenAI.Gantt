@@ -4,7 +4,7 @@
 // (12:00 on a day is that day + 0.5). Whole days are what people schedule in, so drags snap to them.
 
 export type Kind = "dateonly" | "datetime";
-export type Zoom = "day" | "week" | "month";
+export type Zoom = "day" | "week" | "month" | "quarter";
 export type DragMode = "move" | "start" | "end";
 
 const MS_DAY = 86400000;
@@ -44,6 +44,8 @@ export interface RawTask {
     end: unknown;
     progress?: number | null;
     group?: string;
+    /** Ids of the rows this one waits for (from a "Depends on" lookup). */
+    after?: string[];
 }
 
 export interface Task {
@@ -55,6 +57,7 @@ export interface Task {
     milestone: boolean;
     progress?: number;
     group?: string;
+    after?: string[];
 }
 
 export interface Built {
@@ -91,6 +94,7 @@ export function buildTasks(rows: RawTask[], startKind: Kind, endKind: Kind | und
             milestone,
             progress: p,
             group: r.group || undefined,
+            after: r.after?.length ? r.after.map(normalId) : undefined,
         });
     }
     return { tasks, noStart, endBeforeStart };
@@ -102,9 +106,15 @@ function clampPct(n: number): number {
     return Math.max(0, Math.min(100, pct));
 }
 
-export const PX_PER_DAY: Record<Zoom, number> = { day: 36, week: 14, month: 4 };
+/** Record ids come as "{GUID}" from lookups and "guid" from the grid: compare them bare and lower case. */
+export function normalId(id: string): string {
+    return id.replace(/[{}]/g, "").toLowerCase();
+}
 
-/** The days to draw: every task plus today, padded and snapped to whole weeks or months. */
+export const ZOOMS: Zoom[] = ["day", "week", "month", "quarter"];
+export const PX_PER_DAY: Record<Zoom, number> = { day: 36, week: 14, month: 4, quarter: 1.5 };
+
+/** The days to draw: every task plus today, padded and snapped to whole weeks, months or quarters. */
 export function span(tasks: Task[], today: number, zoom: Zoom): { from: number; to: number } {
     let lo = today;
     let hi = today + 1;
@@ -112,14 +122,15 @@ export function span(tasks: Task[], today: number, zoom: Zoom): { from: number; 
         lo = Math.min(lo, t.start);
         hi = Math.max(hi, t.end, t.start + 1);
     }
-    const pad = zoom === "day" ? 7 : zoom === "week" ? 14 : 45;
+    const pad = { day: 7, week: 14, month: 45, quarter: 90 }[zoom];
     let from = Math.floor(lo) - pad;
     let to = Math.ceil(hi) + pad;
-    if (zoom === "month") {
+    if (zoom === "month" || zoom === "quarter") {
+        const step = zoom === "month" ? 1 : 3;
         const a = parts(from);
-        from = dayNum(a.y, a.m, 1);
+        from = dayNum(a.y, a.m - (a.m % step), 1);
         const b = parts(to);
-        to = dayNum(b.y, b.m + 1, 1);
+        to = dayNum(b.y, b.m - (b.m % step) + step, 1);
     } else {
         from -= (parts(from).wd + 6) % 7; // back to Monday
         to += (7 - ((parts(to).wd + 6) % 7)) % 7;
@@ -156,7 +167,7 @@ export function ticks(from: number, to: number, zoom: Zoom, locale?: string): { 
         months.push({ start: d, end: next, label: zoom === "month" ? monthShort.format(date(d)) : monthYear.format(date(d)) });
         d = next;
     }
-    if (zoom === "month") {
+    if (zoom === "month" || zoom === "quarter") {
         const years: Tick[] = [];
         for (let d = from; d < to; ) {
             const y = parts(d).y;
@@ -164,7 +175,15 @@ export function ticks(from: number, to: number, zoom: Zoom, locale?: string): { 
             years.push({ start: d, end: next, label: String(y) });
             d = next;
         }
-        return { top: years, bottom: months };
+        if (zoom === "month") return { top: years, bottom: months };
+        const quarters: Tick[] = [];
+        for (let d = from; d < to; ) {
+            const p = parts(d);
+            const next = Math.min(dayNum(p.y, p.m - (p.m % 3) + 3, 1), to);
+            quarters.push({ start: d, end: next, label: "Q" + (Math.floor(p.m / 3) + 1), title: `${monthShort.format(date(d))} – ${monthShort.format(date(next - 1))}` });
+            d = next;
+        }
+        return { top: years, bottom: quarters };
     }
     const bottom: Tick[] = [];
     if (zoom === "day") {
@@ -226,4 +245,81 @@ export function duration(t: { start: number; end: number }, timed: boolean): { d
     const h = Math.round((t.end - t.start) * 48) / 2; // to the half hour
     const days = h >= 24 ? Math.floor(h / 24) : 0;
     return { days, hours: h - days * 24 };
+}
+
+/** First start and last end of the tasks (today if there are none). */
+export function bounds(tasks: Task[], today: number): { lo: number; hi: number } {
+    if (!tasks.length) return { lo: today, hi: today + 1 };
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const t of tasks) {
+        lo = Math.min(lo, t.start);
+        hi = Math.max(hi, t.end, t.start + 1);
+    }
+    return { lo, hi };
+}
+
+/** The most detailed zoom that shows every task, with a day either side, in `width` pixels. */
+export function fitZoom(tasks: Task[], today: number, width: number): Zoom {
+    const { lo, hi } = bounds(tasks, today);
+    for (const z of ZOOMS) if ((hi - lo + 2) * PX_PER_DAY[z] <= width) return z;
+    return "quarter";
+}
+
+/** Behind schedule: its end has passed and it isn't done. Needs a Progress column to know "done". */
+export function isLate(t: Task, today: number, hasProgress: boolean): boolean {
+    if (!hasProgress || (t.progress ?? 0) >= 100) return false;
+    return (t.milestone ? t.start : t.end) <= today;
+}
+
+export interface Link {
+    from: string;
+    to: string;
+    /** The task starts before the one it waits for has finished. */
+    clash: boolean;
+}
+
+/** Dependency arrows between the rows that are on the chart. Links to rows that aren't are left out. */
+export function links(tasks: Task[]): Link[] {
+    const byId = new Map(tasks.map((t) => [normalId(t.id), t]));
+    const out: Link[] = [];
+    for (const t of tasks) {
+        for (const a of t.after ?? []) {
+            const pred = byId.get(a);
+            if (!pred || pred === t) continue;
+            out.push({ from: pred.id, to: t.id, clash: t.start < pred.end - 1e-6 });
+        }
+    }
+    return out;
+}
+
+/**
+ * The SVG path of an arrow from the end of one bar (x1, y1) to the start of another (x2, y2).
+ * Straight across and down when there is room; otherwise it steps back between the rows.
+ */
+export function elbow(x1: number, y1: number, x2: number, y2: number, rowH: number): string {
+    const gap = 8;
+    if (x2 - x1 >= gap * 2) return `M${x1},${y1} H${x1 + gap} V${y2} H${x2}`;
+    const between = y2 + (y2 >= y1 ? -rowH / 2 : rowH / 2);
+    return `M${x1},${y1} H${x1 + gap} V${between} H${x2 - gap} V${y2} H${x2}`;
+}
+
+/** Percent done from where the progress knob was dropped, snapped to 5 %. */
+export function pctAt(offsetPx: number, widthPx: number): number {
+    if (widthPx <= 0) return 0;
+    return Math.max(0, Math.min(100, Math.round((offsetPx / widthPx) * 20) * 5));
+}
+
+/** Progress as the column stores it: Whole numbers as 0–100; decimals as 0–1 if that is how the rows hold them. */
+export function progressValue(pct: number, wholeNumber: boolean, fractions: boolean): number {
+    if (wholeNumber) return Math.round(pct);
+    return fractions ? Math.round(pct) / 100 : Math.round(pct);
+}
+
+/** Rows whose name or group contains every word typed. */
+export function matches(t: Task, query: string): boolean {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const hay = `${t.name} ${t.group ?? ""}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
 }
