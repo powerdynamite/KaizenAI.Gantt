@@ -58,6 +58,12 @@ export interface Task {
     progress?: number;
     group?: string;
     after?: string[];
+    /** The row has no end date (a milestone by choice): moving it changes only its start. */
+    noEnd?: boolean;
+    /** Changed and not saved yet. */
+    dirty?: boolean;
+    /** Added on the chart and not saved yet. */
+    isNew?: boolean;
 }
 
 export interface Built {
@@ -95,6 +101,7 @@ export function buildTasks(rows: RawTask[], startKind: Kind, endKind: Kind | und
             progress: p,
             group: r.group || undefined,
             after: r.after?.length ? r.after.map(normalId) : undefined,
+            noEnd: e === undefined,
         });
     }
     return { tasks, noStart, endBeforeStart };
@@ -322,4 +329,92 @@ export function matches(t: Task, query: string): boolean {
     if (!words.length) return true;
     const hay = `${t.name} ${t.group ?? ""}`.toLowerCase();
     return words.every((w) => hay.includes(w));
+}
+// --- editing ----------------------------------------------------------------------------------
+
+/** A change waiting for Save. `after: null` removes the dependency. */
+export interface Draft {
+    name?: string;
+    start?: number;
+    end?: number;
+    progress?: number;
+    after?: string | null;
+}
+
+/** The task as it will be once its draft is saved. */
+export function applyDraft(t: Task, d: Draft | undefined): Task {
+    if (!d) return t;
+    const start = d.start ?? t.start;
+    const end = d.end ?? (t.noEnd ? start : t.end);
+    return {
+        ...t,
+        name: d.name ?? t.name,
+        start,
+        end,
+        milestone: d.end === undefined ? t.milestone && (t.noEnd || end <= start) : end <= start,
+        noEnd: d.end === undefined ? t.noEnd : false,
+        progress: d.progress ?? t.progress,
+        after: d.after === undefined ? t.after : d.after === null ? undefined : [d.after],
+        dirty: true,
+    };
+}
+
+/** Drop the parts of a draft that are back to what is saved, so "3 unsaved changes" stays honest. */
+export function trimDraft(saved: Task | undefined, d: Draft): Draft | undefined {
+    if (!saved) return d;
+    const out: Draft = {};
+    if (d.name !== undefined && d.name !== saved.name) out.name = d.name;
+    if (d.start !== undefined && Math.abs(d.start - saved.start) > 1e-6) out.start = d.start;
+    if (d.end !== undefined && (saved.noEnd || Math.abs(d.end - saved.end) > 1e-6)) out.end = d.end;
+    if (d.progress !== undefined && Math.round(d.progress) !== Math.round(saved.progress ?? -1)) out.progress = d.progress;
+    if (d.after !== undefined && (d.after ?? undefined) !== saved.after?.[0]) out.after = d.after;
+    return Object.keys(out).length ? out : undefined;
+}
+
+/** A day number as the Web API wants it: a plain date for date only (inclusive end), an instant for date and time. */
+export function toWire(day: number, kind: Kind, offsetMin: number, isEnd: boolean): string {
+    if (kind === "dateonly") {
+        const p = parts(isEnd ? day - 1 : day);
+        return `${p.y}-${pad2(p.m + 1)}-${pad2(p.d)}`;
+    }
+    return new Date(Math.round(day * MS_DAY - offsetMin * 60000)).toISOString().replace(/\.000Z$/, "Z");
+}
+
+/** A day number as an <input type="date"> or "datetime-local" value (wall clock). */
+export function dayToInput(day: number, kind: Kind, isEnd: boolean): string {
+    if (kind === "dateonly") {
+        const p = parts(isEnd ? day - 1 : day);
+        return `${p.y}-${pad2(p.m + 1)}-${pad2(p.d)}`;
+    }
+    return new Date(Math.round(day * MS_DAY)).toISOString().slice(0, 16);
+}
+
+/** The other way round. Undefined when the box is empty or not a date. */
+export function inputToDay(value: string, kind: Kind, isEnd: boolean): number | undefined {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(value.trim());
+    if (!m) return undefined;
+    const d = dayNum(+m[1], +m[2] - 1, +m[3]);
+    if (kind === "dateonly") return isEnd ? d + 1 : d;
+    return d + (+(m[4] ?? 0) * 60 + +(m[5] ?? 0)) / 1440;
+}
+
+/** Would making `to` wait for `from` close a loop (from already waits, directly or not, for to)? */
+export function wouldLoop(tasks: Task[], from: string, to: string): boolean {
+    const after = new Map(tasks.map((t) => [normalId(t.id), t.after ?? []]));
+    const target = normalId(to);
+    const seen = new Set<string>();
+    const walk = [normalId(from)];
+    while (walk.length) {
+        const id = walk.pop()!;
+        if (id === target) return true;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        walk.push(...(after.get(id) ?? []));
+    }
+    return false;
+}
+
+/** Days between the end of the task waited for and the start of the one waiting: above 0 is lag, below 0 is lead. */
+export function gap(pred: Task, t: Task): number {
+    return Math.round((t.start - pred.end) * 48) / 48;
 }

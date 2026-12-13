@@ -40,7 +40,7 @@
   <data name="Undone" xml:space="preserve"><value>{0}: changed back.</value></data>
   <data name="Save_Failed" xml:space="preserve"><value>Could not save {0}: {1}</value></data>
   <data name="Read_Only_Hint" xml:space="preserve"><value>Click a bar to open the row.</value></data>
-  <data name="Edit_Hint" xml:space="preserve"><value>Click a bar to open the row. Drag it, or its ends, to change the dates. With a bar focused: arrow keys move it a day, Shift + arrows change its end.</value></data>
+  <data name="Edit_Hint" xml:space="preserve"><value>Drag a bar, or its ends, to change the dates. With a bar focused: arrow keys move it a day, Shift + arrows change its end, Enter edits it, Ctrl+Z undoes.</value></data>
   <data name="Bar_Label" xml:space="preserve"><value>{0}: {1}.</value></data>
   <data name="Milestone_Label" xml:space="preserve"><value>{0}: milestone on {1}.</value></data>
   <data name="Days_One" xml:space="preserve"><value>1 day</value></data>
@@ -67,5 +67,52 @@
   <data name="Progress_Knob" xml:space="preserve"><value>Drag to change % done</value></data>
   <data name="Progress_Saved" xml:space="preserve"><value>{0}: now {1}% done.</value></data>
   <data name="Edit_Hint_Progress" xml:space="preserve"><value>Drag the knob on a bar to change % done; with a bar focused, Ctrl + arrows change it by 10%.</value></data>
+  <data name="New_Task" xml:space="preserve"><value>New task</value></data>
+  <data name="New_Task_Button" xml:space="preserve"><value>New task</value></data>
+  <data name="New_Title" xml:space="preserve"><value>New task</value></data>
+  <data name="Edit_Title" xml:space="preserve"><value>Edit {0}</value></data>
+  <data name="Edit_Need_Name" xml:space="preserve"><value>Give the task a name.</value></data>
+  <data name="Edit_Need_Start" xml:space="preserve"><value>Pick a start date.</value></data>
+  <data name="Edit_End_Before" xml:space="preserve"><value>The end can&apos;t be before the start.</value></data>
+  <data name="Edit_Bad_Date" xml:space="preserve"><value>That isn&apos;t a date.</value></data>
+  <data name="Edit_Milestone" xml:space="preserve"><value>Leave empty for a milestone (one day, a diamond).</value></data>
+  <data name="Edit_Duration_Days" xml:space="preserve"><value>Length (days)</value></data>
+  <data name="Edit_Duration_Hours" xml:space="preserve"><value>Length (hours)</value></data>
+  <data name="Edit_Note" xml:space="preserve"><value>Changes wait for Save in the chart&apos;s toolbar.</value></data>
+  <data name="Depends_None" xml:space="preserve"><value>(nothing)</value></data>
+  <data name="Lag_None" xml:space="preserve"><value>Starts as {0} ends</value></data>
+  <data name="Lag_After" xml:space="preserve"><value>Starts {0} after {1} ends (lag)</value></data>
+  <data name="Lead_Before" xml:space="preserve"><value>Starts {0} before {1} ends (lead)</value></data>
+  <data name="Open_Row" xml:space="preserve"><value>Open row</value></data>
+  <data name="Open_Save_First" xml:space="preserve"><value>Save or discard your changes first: opening the row leaves this page.</value></data>
+  <data name="Remove_New" xml:space="preserve"><value>Remove</value></data>
+  <data name="Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Apply" xml:space="preserve"><value>Apply</value></data>
+  <data name="Add" xml:space="preserve"><value>Add</value></data>
+  <data name="Not_Saved" xml:space="preserve"><value>Not saved yet</value></data>
+  <data name="Not_Saved_New" xml:space="preserve"><value>New, not saved yet</value></data>
+  <data name="Link_Dot" xml:space="preserve"><value>Drag onto another task to make it wait for this one</value></data>
+  <data name="Link_Loop" xml:space="preserve"><value>{0} can&apos;t wait for {1}: {1} already waits for {0}, so they would wait for each other.</value></data>
+  <data name="Link_Replaced" xml:space="preserve"><value>{0} now waits for {1} instead of {2}. Each task can wait for one other task.</value></data>
+  <data name="Unlink" xml:space="preserve"><value>Remove the link: {0} waits for {1}</value></data>
+  <data name="Export" xml:space="preserve"><value>Export PDF</value></data>
+  <data name="Export_Title" xml:space="preserve"><value>Print the whole chart, or choose Save as PDF in the print dialog</value></data>
+  <data name="Print_Sub" xml:space="preserve"><value>{0} · Printed {1}</value></data>
+  <data name="Changes_Label" xml:space="preserve"><value>Changes</value></data>
+  <data name="Undo_Title" xml:space="preserve"><value>Undo (Ctrl+Z)</value></data>
+  <data name="Redo" xml:space="preserve"><value>Redo</value></data>
+  <data name="Redo_Title" xml:space="preserve"><value>Redo (Ctrl+Y)</value></data>
+  <data name="Unsaved_One" xml:space="preserve"><value>1 unsaved change</value></data>
+  <data name="Unsaved_Many" xml:space="preserve"><value>{0} unsaved changes</value></data>
+  <data name="Discard" xml:space="preserve"><value>Discard</value></data>
+  <data name="Save" xml:space="preserve"><value>Save</value></data>
+  <data name="Save_Title" xml:space="preserve"><value>Save all changes (Ctrl+S)</value></data>
+  <data name="Saved_One" xml:space="preserve"><value>Saved 1 change.</value></data>
+  <data name="Saved_Many" xml:space="preserve"><value>Saved {0} changes.</value></data>
+  <data name="Save_Partly" xml:space="preserve"><value>Saved {0}. These didn&apos;t save and are still marked: {1}</value></data>
+  <data name="Edit_Hint_Links" xml:space="preserve"><value>Drag the dot at a bar&apos;s end onto another bar to link them; click a link to see its lead or lag, or remove it.</value></data>
+  <data name="Edit_Hint_Save" xml:space="preserve"><value>Click a bar to edit it. Nothing is saved until you press Save.</value></data>
+  <data name="Edit_Need_End" xml:space="preserve"><value>Pick an end date.</value></data>
+  <data name="Field_Name" xml:space="preserve"><value>Name</value></data>
 </root>
 

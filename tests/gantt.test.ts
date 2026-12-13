@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTasks, byStart, dayNum, dayOf, duration, elbow, fitZoom, groupOrder, isLate, isoWeek, links, matches, moved, parts, pctAt, progressValue, shifted, span, ticks } from "../Gantt/gantt.ts";
+import { applyDraft, buildTasks, byStart, dayToInput, gap, inputToDay, toWire, trimDraft, wouldLoop, dayNum, dayOf, duration, elbow, fitZoom, groupOrder, isLate, isoWeek, links, matches, moved, parts, pctAt, progressValue, shifted, span, ticks } from "../Gantt/gantt.ts";
 
 const D = (y: number, m: number, d: number) => dayNum(y, m - 1, d);
 
@@ -149,4 +149,40 @@ test("search: every word must appear in the name or group", () => {
     assert.equal(matches(t, "gantt build"), true);
     assert.equal(matches(t, "gantt test"), false);
     assert.equal(matches(t, "  "), true);
+});
+test("drafts: applied over the saved task, and trimmed when changed back", () => {
+    const saved = { id: "a", name: "A", start: 10, end: 13, milestone: false, progress: 40, after: ["x"] };
+    const t = applyDraft(saved, { start: 12, end: 15, after: null });
+    assert.deepEqual([t.start, t.end, t.after, t.dirty, t.progress], [12, 15, undefined, true, 40]);
+    assert.equal(trimDraft(saved, { start: 10, end: 13, progress: 40 }), undefined);
+    assert.deepEqual(trimDraft(saved, { start: 11, progress: 40, after: "x" }), { start: 11 });
+    // A milestone with no end moves on its own; giving it an end turns it into a bar.
+    const m = { id: "m", name: "M", start: 20, end: 20, milestone: true, noEnd: true };
+    assert.deepEqual([applyDraft(m, { start: 22 }).end, applyDraft(m, { start: 22 }).milestone], [22, true]);
+    assert.deepEqual([applyDraft(m, { end: 25 }).milestone, applyDraft(m, { end: 25 }).noEnd], [false, false]);
+});
+
+test("wire values: plain dates with an inclusive end; instants back in UTC", () => {
+    assert.equal(toWire(D(2026, 12, 21), "dateonly", 300, false), "2026-12-21");
+    assert.equal(toWire(D(2026, 12, 31), "dateonly", 300, true), "2026-12-30");
+    assert.equal(toWire(D(2026, 12, 12) + 9 / 24, "datetime", 0, false), "2026-12-12T09:00:00Z");
+    assert.equal(toWire(D(2026, 12, 12) + 14 / 24, "datetime", 300, false), "2026-12-12T09:00:00Z"); // 14:00 at UTC+5
+});
+
+test("inputs: date boxes show the inclusive end and read back to the same day number", () => {
+    assert.equal(dayToInput(D(2026, 12, 31), "dateonly", true), "2026-12-30");
+    assert.equal(inputToDay("2026-12-30", "dateonly", true), D(2026, 12, 31));
+    assert.equal(dayToInput(D(2026, 12, 12) + 9.5 / 24, "datetime", false), "2026-12-12T09:30");
+    assert.equal(inputToDay("2026-12-12T09:30", "datetime", false), D(2026, 12, 12) + 9.5 / 24);
+    assert.equal(inputToDay("", "dateonly", false), undefined);
+});
+
+test("links: loops are refused; lead and lag are the gap in days", () => {
+    const t = (id: string, start: number, end: number, after?: string[]) => ({ id, name: id, start, end, milestone: false, after });
+    const tasks = [t("a", 0, 5), t("b", 5, 9, ["a"]), t("c", 7, 12, ["b"])];
+    assert.equal(wouldLoop(tasks, "c", "a"), true); // a waiting for c: c already waits for a
+    assert.equal(wouldLoop(tasks, "a", "c"), false);
+    assert.equal(gap(tasks[0], tasks[1]), 0);
+    assert.equal(gap(tasks[1], tasks[2]), -2); // lead
+    assert.equal(gap(tasks[0], tasks[2]), 2); // lag
 });

@@ -15,7 +15,9 @@ import {
     makeStyles,
     tokens,
 } from "@fluentui/react-components";
-import { DragMode, Kind, PX_PER_DAY, Task, ZOOMS, Zoom, bounds, byStart, duration, elbow, fitZoom, isLate, links, matches, moved, normalId, parts, pctAt, span, ticks } from "./gantt";
+import { EditDialog } from "./EditDialog";
+import { printChart } from "./print";
+import { DragMode, Draft, Kind, PX_PER_DAY, Task, ZOOMS, Zoom, bounds, byStart, gap, duration, elbow, fitZoom, isLate, links, matches, moved, normalId, parts, pctAt, span, ticks } from "./gantt";
 
 export interface Notice {
     intent: "success" | "error" | "info";
@@ -34,6 +36,16 @@ export interface GanttProps {
     editable: boolean;
     hasProgress: boolean;
     progressEditable: boolean;
+    linksEditable: boolean;
+    canCreate: boolean;
+    hasEnd: boolean;
+    /** Unsaved changes waiting for Save. */
+    changes: number;
+    canUndo: boolean;
+    canRedo: boolean;
+    saving: boolean;
+    /** For the printed page. */
+    title: string;
     startKind: Kind;
     endKind?: Kind;
     loading: boolean;
@@ -49,6 +61,15 @@ export interface GanttProps {
     onOpen: (id: string) => void;
     onCommit: (id: string, mode: DragMode, days: number) => void;
     onProgress: (id: string, pct: number) => void;
+    onEdit: (id: string, d: Draft) => void;
+    onCreate: (d: Draft) => void;
+    onRemoveNew: (id: string) => void;
+    onLink: (from: string, to: string) => void;
+    onUnlink: (to: string) => void;
+    onUndo: () => void;
+    onRedo: () => void;
+    onDiscard: () => void;
+    onSave: () => void;
     onDismiss: () => void;
     onLoadMore: () => void;
 }
@@ -72,7 +93,7 @@ function colours(i: number): { bg: string; border: string; fg: string } {
 
 const useStyles = makeStyles({
     root: { display: "flex", flexDirection: "column", gap: "8px", minHeight: "240px", minWidth: 0, backgroundColor: tokens.colorNeutralBackground1 },
-    toolbar: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" },
+    toolbar: { display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", flexShrink: 0 },
     zoom: { display: "flex", gap: "2px" },
     search: { width: "180px" },
     legend: { display: "flex", gap: "12px", flexWrap: "wrap", marginLeft: "auto", alignItems: "center" },
@@ -177,6 +198,34 @@ const useStyles = makeStyles({
         zIndex: 1,
     },
     handle: { position: "absolute", top: 0, bottom: 0, width: "8px", cursor: "ew-resize" },
+    linkDot: {
+        position: "absolute",
+        top: "50%",
+        width: "10px",
+        height: "10px",
+        marginTop: "-5px",
+        borderRadius: "50%",
+        backgroundColor: tokens.colorNeutralBackground1,
+        cursor: "crosshair",
+        zIndex: 3,
+        touchAction: "none",
+    },
+    saveBar: { display: "flex", alignItems: "center", gap: "6px", marginLeft: "auto" },
+    unsaved: { color: tokens.colorPaletteMarigoldForeground2, fontWeight: tokens.fontWeightSemibold, fontSize: tokens.fontSizeBase200 },
+    unlink: {
+        position: "absolute",
+        zIndex: 6,
+        display: "flex",
+        alignItems: "center",
+        gap: "4px",
+        padding: "2px 4px 2px 8px",
+        borderRadius: tokens.borderRadiusMedium,
+        backgroundColor: tokens.colorNeutralBackground1,
+        boxShadow: tokens.shadow8,
+        fontSize: tokens.fontSizeBase200,
+        whiteSpace: "nowrap",
+        transform: "translate(-50%, -50%)",
+    },
     diamond: {
         position: "absolute",
         top: `${ROW_H / 2 - 8}px`,
@@ -249,6 +298,26 @@ const Chevron: React.FC<{ open: boolean; className: string }> = ({ open, classNa
         <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
 );
+const PlusIcon: React.FC = () => (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+);
+
+const PrintIcon: React.FC = () => (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.2">
+        <path d="M4.5 6V2.5h7V6M4.5 11.5h-2v-5h11v5h-2" />
+        <path d="M4.5 9.5h7v4h-7z" />
+    </svg>
+);
+
+const UndoIcon: React.FC<{ flip?: boolean }> = ({ flip }) => (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" style={flip ? { transform: "scaleX(-1)" } : undefined}>
+        <path d="M5.5 4 2.5 7l3 3" />
+        <path d="M2.5 7h7a4 4 0 0 1 0 8H7" />
+    </svg>
+);
+
 const SearchIcon: React.FC = () => (
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
         <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
@@ -275,6 +344,14 @@ export const GanttView: React.FC<GanttProps> = (p) => {
     const toStart = React.useRef<number>();
     const placed = React.useRef(false);
     const uid = React.useMemo(() => `kai-gantt-${++instances}`, []);
+    const rootRef = React.useRef<HTMLDivElement>(null);
+    const chartRef = React.useRef<HTMLDivElement>(null);
+    const svgRef = React.useRef<SVGSVGElement>(null);
+    /** The edit panel: a task id, "+" for a new task, or closed. */
+    const [editing, setEditing] = React.useState<string>();
+    /** A dependency line being drawn from a bar end to the pointer. */
+    const [linking, setLinking] = React.useState<{ from: string; x: number; y: number; over?: string }>();
+    const [picked, setPicked] = React.useState<{ from: string; to: string }>();
 
     const { from, to } = React.useMemo(() => span(p.tasks, p.today, p.zoom), [p.tasks, p.today, p.zoom]);
     const head = React.useMemo(() => ticks(from, to, p.zoom, p.locale), [from, to, p.zoom, p.locale]);
@@ -414,8 +491,92 @@ export const GanttView: React.FC<GanttProps> = (p) => {
         if (d.mode === "progress") {
             const t = p.tasks.find((x) => x.id === d.id);
             if (d.pct !== undefined && Math.round(t?.progress ?? -1) !== d.pct) p.onProgress(d.id, d.pct);
-        } else if (!d.moved) p.onOpen(d.id);
+        } else if (!d.moved) openEditor(d.id);
         else if (d.days) p.onCommit(d.id, d.mode, d.days);
+    };
+
+    // --- editing, linking ----------------------------------------------------------------------
+    const canEdit = p.editable || p.progressEditable || p.linksEditable;
+    const openEditor = (id: string) => {
+        setPicked(undefined);
+        if (canEdit) setEditing(id);
+        else p.onOpen(id);
+    };
+    type Pt = { clientX: number; clientY: number };
+    const chartPoint = (e: Pt) => {
+        const r = chartRef.current?.getBoundingClientRect();
+        return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) };
+    };
+    const barUnder = (e: Pt) => {
+        const el = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-bar]");
+        return el?.dataset.bar;
+    };
+    const linkStart = (e: React.PointerEvent, id: string) => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        e.preventDefault();
+        setHoverId(undefined);
+        setPicked(undefined);
+        setLinking({ from: id, ...chartPoint(e) });
+    };
+    const linkingRef = React.useRef(linking);
+    linkingRef.current = linking;
+    React.useEffect(() => {
+        if (!linking) return undefined;
+        const move = (e: PointerEvent) => {
+            const l = linkingRef.current;
+            if (!l) return;
+            const over = barUnder(e);
+            setLinking({ ...l, ...chartPoint(e), over: over && over !== l.from ? over : undefined });
+        };
+        const up = (e: PointerEvent) => {
+            const l = linkingRef.current;
+            setLinking(undefined);
+            const to = barUnder(e);
+            if (l && to && to !== l.from) p.onLink(l.from, to);
+        };
+        const key = (e: KeyboardEvent) => e.key === "Escape" && setLinking(undefined);
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+        window.addEventListener("pointercancel", up);
+        window.addEventListener("keydown", key);
+        return () => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", up);
+            window.removeEventListener("pointercancel", up);
+            window.removeEventListener("keydown", key);
+        };
+    }, [!!linking]);
+    const onRootKey = (e: React.KeyboardEvent) => {
+        if (editing) return;
+        const ctrl = e.ctrlKey || e.metaKey;
+        const k = e.key.toLowerCase();
+        if (ctrl && k === "z" && !e.shiftKey) {
+            e.preventDefault();
+            p.onUndo();
+        } else if (ctrl && (k === "y" || (k === "z" && e.shiftKey))) {
+            e.preventDefault();
+            p.onRedo();
+        } else if (ctrl && k === "s") {
+            // Keep the form's own Ctrl+S away while the chart has focus: this saves the chart.
+            e.preventDefault();
+            e.stopPropagation();
+            p.onSave();
+        } else if (picked && (e.key === "Delete" || e.key === "Backspace")) {
+            e.preventDefault();
+            p.onUnlink(picked.to);
+            setPicked(undefined);
+        } else if (picked && e.key === "Escape") {
+            setPicked(undefined);
+        }
+    };
+    const exportPdf = () => {
+        const provider = rootRef.current?.parentElement;
+        const chart = chartRef.current;
+        if (!provider || !chart) return;
+        const span = p.tasks.length ? `${show(Math.min(...p.tasks.map((t) => t.start)))} – ${showEnd(Math.max(...p.tasks.map((t) => t.end)))}` : "";
+        const printed = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date());
+        printChart(provider, chart, p.title, s("Print_Sub").replace("{0}", span).replace("{1}", printed));
     };
 
     // --- keyboard ------------------------------------------------------------------------------
@@ -458,7 +619,7 @@ export const GanttView: React.FC<GanttProps> = (p) => {
         } else if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             flushKeys();
-            p.onOpen(t.id);
+            openEditor(t.id);
         } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && (e.ctrlKey || e.metaKey) && p.progressEditable && !t.milestone) {
             e.preventDefault();
             const step = e.key === "ArrowRight" ? 10 : -10;
@@ -490,17 +651,32 @@ export const GanttView: React.FC<GanttProps> = (p) => {
         return drag.keys || drag.moved ? { ...t, ...moved(t, drag.days, drag.mode, kinds) } : t;
     };
 
+    /** "Starts 2 days after X ends" (lag), "… before X ends" (lead), or "Starts as X ends". */
+    const lagText = (pred: Task, t: Task) => {
+        const g = gap(pred, t);
+        const n = Math.abs(timed ? Math.round(g * 48) / 2 : Math.round(g));
+        if (n === 0) return s("Lag_None").replace("{0}", pred.name);
+        const amount = timed ? count("Hours", n) : count("Days", n);
+        return (g > 0 ? s("Lag_After") : s("Lead_Before")).replace("{0}", amount).replace("{1}", pred.name);
+    };
+    const lagLine = (t: Task) => {
+        const pred = t.after?.[0] ? p.tasks.find((x) => normalId(x.id) === t.after![0]) : undefined;
+        return pred ? lagText(pred, t) : "";
+    };
+
     const card = (t: Task, left: number, row: number) => {
         const below = row < lines.length - 4;
         const after = afterNames(t);
         return (
-            <div className={st.card} style={{ left: `${Math.max(0, left)}px`, top: below ? `${ROW_H - 2}px` : undefined, bottom: below ? undefined : `${ROW_H - 2}px` }} aria-hidden="true">
+            <div data-print-hide="" className={st.card} style={{ left: `${Math.max(0, left)}px`, top: below ? `${ROW_H - 2}px` : undefined, bottom: below ? undefined : `${ROW_H - 2}px` }} aria-hidden="true">
                 <span className={st.cardTitle}>{t.name}</span>
                 <span>{t.milestone ? show(t.start) : `${show(t.start)} – ${showEnd(t.end)}`}</span>
                 {!t.milestone && <span>{days(t)}</span>}
                 {t.progress !== undefined && <span>{s("Done").replace("{0}", String(Math.round(t.progress)))}</span>}
                 {t.group && <span>{t.group}</span>}
                 {after.length > 0 && <span>{s("After").replace("{0}", after.join(", "))}</span>}
+                {lagLine(t) && <span>{lagLine(t)}</span>}
+                {t.dirty && <span className={st.unsaved}>{t.isNew ? s("Not_Saved_New") : s("Not_Saved")}</span>}
                 {late(t) && <span className={st.lateTag}>{s("Late")}</span>}
             </div>
         );
@@ -528,10 +704,24 @@ export const GanttView: React.FC<GanttProps> = (p) => {
             onPointerCancel: () => setDrag(undefined),
             onPointerEnter: () => !dragRef.current && setHoverId(t.id),
             onPointerLeave: () => setHoverId((h) => (h === t.id ? undefined : h)),
+            onDoubleClick: () => openEditor(t.id),
         };
+        const outline = t.dirty ? { outline: `2px dashed ${tokens.colorPaletteMarigoldBorderActive}`, outlineOffset: "2px" } : {};
+        const isTarget = linking?.over === t.id;
+        const linkDot = p.linksEditable && !drag && !linking && hoverId === t.id && (
+            <span
+                data-print-hide=""
+                className={st.linkDot}
+                title={s("Link_Dot")}
+                style={{ left: `${(t.milestone ? left + 8 : left + Math.max((t.end - t.start) * px, 6)) + 3}px`, border: `2px solid ${c.border}`, pointerEvents: "auto" }}
+                onPointerDown={(e) => linkStart(e, t.id)}
+                onPointerEnter={() => setHoverId(t.id)}
+            />
+        );
         const ring = focusId === t.id ? `0 0 0 2px ${tokens.colorStrokeFocus2}` : undefined;
         const lateRing = isLateNow ? `0 0 0 2px ${tokens.colorPaletteRedBorderActive}` : undefined;
-        const shadow = [ring, lateRing].filter(Boolean).join(", ") || undefined;
+        const targetRing = isTarget ? `0 0 0 3px ${tokens.colorBrandStroke1}` : undefined;
+        const shadow = [ring, lateRing, targetRing].filter(Boolean).join(", ") || undefined;
         const moving = live && drag?.mode !== "progress" && (drag?.days ?? 0) !== 0;
         const tip = moving ? `${show(t.start)}${t.milestone ? "" : " – " + showEnd(t.end)}` : undefined;
         const hovering = hoverId === t.id && !drag;
@@ -539,12 +729,13 @@ export const GanttView: React.FC<GanttProps> = (p) => {
         if (t.milestone) {
             return (
                 <>
-                    <div {...common} className={st.diamond} style={{ left: `${left - 8}px`, backgroundColor: c.border, border: `2px solid ${c.border}`, boxShadow: shadow }} />
+                    <div {...common} className={st.diamond} style={{ left: `${left - 8}px`, backgroundColor: c.border, border: `2px solid ${c.border}`, boxShadow: shadow, pointerEvents: "auto", ...outline }} />
+                    {linkDot}
                     <span className={st.outside} style={{ left: `${left + 14}px` }}>
                         {t.name}
                         {tag}
                     </span>
-                    {tip && <span className={st.drag} style={{ left: `${left - 8}px`, top: "6px" }}>{tip}</span>}
+                    {tip && <span data-print-hide="" className={st.drag} style={{ left: `${left - 8}px`, top: "6px" }}>{tip}</span>}
                     {hovering && card(t, left - 8, row)}
                 </>
             );
@@ -566,6 +757,8 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                         opacity: moving ? 0.85 : 1,
                         boxShadow: shadow,
                         overflow: showKnob ? "visible" : undefined,
+                        pointerEvents: "auto",
+                        ...outline,
                     }}
                 >
                     {inside && <span className={st.barText}>{t.name}</span>}
@@ -574,12 +767,13 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                     )}
                     {p.editable && (
                         <>
-                            <span className={st.handle} style={{ left: 0 }} onPointerDown={(e) => start(e, t.id, "start")} onPointerMove={move} onPointerUp={end} />
-                            <span className={st.handle} style={{ right: 0 }} onPointerDown={(e) => start(e, t.id, "end")} onPointerMove={move} onPointerUp={end} />
+                            <span data-print-hide="" className={st.handle} style={{ left: 0 }} onPointerDown={(e) => start(e, t.id, "start")} onPointerMove={move} onPointerUp={end} />
+                            <span data-print-hide="" className={st.handle} style={{ right: 0 }} onPointerDown={(e) => start(e, t.id, "end")} onPointerMove={move} onPointerUp={end} />
                         </>
                     )}
                     {showKnob && (
                         <span
+                            data-print-hide=""
                             className={st.knob}
                             title={s("Progress_Knob")}
                             style={{ left: `${t.progress ?? 0}%`, border: `2px solid ${c.border}` }}
@@ -589,6 +783,7 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                         />
                     )}
                 </div>
+                {linkDot}
                 {(!inside || tag) && (
                     // Leave room for a dependency arrow leaving the bar end before the name starts.
                     <span className={st.outside} style={{ left: `${left + w + (hasNext.has(t.id) ? 16 : 6)}px` }}>
@@ -597,12 +792,12 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                     </span>
                 )}
                 {tip && (
-                    <span className={st.drag} style={{ left: `${left}px`, top: "6px" }}>
+                    <span data-print-hide="" className={st.drag} style={{ left: `${left}px`, top: "6px" }}>
                         {tip} ({days(t)})
                     </span>
                 )}
                 {drag?.id === t.id && drag.mode === "progress" && drag.pct !== undefined && (
-                    <span className={st.drag} style={{ left: `${left + (w * drag.pct) / 100 - 14}px`, top: "6px" }}>
+                    <span data-print-hide="" className={st.drag} style={{ left: `${left + (w * drag.pct) / 100 - 14}px`, top: "6px" }}>
                         {drag.pct}%
                     </span>
                 )}
@@ -625,37 +820,105 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                 const clash = t.start < f.end - 1e-6;
                 const x1 = f.milestone ? x(f.start) + 8 : x(f.end);
                 const x2 = t.milestone ? x(t.start) - 9 : x(t.start);
-                const d = elbow(x1, fromRow * ROW_H + ROW_H / 2, x2, toRow * ROW_H + ROW_H / 2, ROW_H);
-                return { key: a.from + a.to, d, clash };
+                const y1 = fromRow * ROW_H + ROW_H / 2;
+                const y2 = toRow * ROW_H + ROW_H / 2;
+                const d = elbow(x1, y1, x2, y2, ROW_H);
+                const isPicked = picked?.from === a.from && picked.to === a.to;
+                return { key: a.from + a.to, from: a.from, to: a.to, d, clash, isPicked, mid: { x: (x1 + x2) / 2, y: (y1 + y2) / 2 }, text: lagText(f, t), names: [f.name, t.name] };
             })
-            .filter((a): a is { key: string; d: string; clash: boolean } => !!a);
-        if (!drawn.length) return null;
+            .filter((a): a is NonNullable<typeof a> => !!a);
+        const sel = drawn.find((a) => a.isPicked);
+        const colourOf = (a: (typeof drawn)[number]) => (a.isPicked ? tokens.colorBrandStroke1 : a.clash ? tokens.colorPaletteRedBorderActive : tokens.colorNeutralForeground3);
         return (
-            <svg
-                aria-hidden="true"
-                width={width}
-                height={lines.length * ROW_H}
-                style={{ position: "absolute", left: `${NAME_W}px`, top: `${HEAD_H}px`, zIndex: 0, pointerEvents: "none", overflow: "visible" }}
-            >
-                <defs>
-                    {["ok", "clash"].map((k) => (
-                        <marker key={k} id={`${uid}-${k}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-                            <path d="M0,0 L8,4 L0,8 z" fill={k === "ok" ? tokens.colorNeutralForeground3 : tokens.colorPaletteRedBorderActive} />
-                        </marker>
-                    ))}
-                </defs>
-                {drawn.map((a) => (
-                    <path
-                        key={a.key}
-                        d={a.d}
-                        fill="none"
-                        stroke={a.clash ? tokens.colorPaletteRedBorderActive : tokens.colorNeutralForeground3}
-                        strokeWidth={a.clash ? 1.75 : 1.25}
-                        strokeDasharray={a.clash ? "4 3" : undefined}
-                        markerEnd={`url(#${uid}-${a.clash ? "clash" : "ok"})`}
-                    />
-                ))}
-            </svg>
+            <>
+                {drawn.length > 0 && (
+                    <svg
+                        width={width}
+                        height={lines.length * ROW_H}
+                        style={{ position: "absolute", left: `${NAME_W}px`, top: `${HEAD_H}px`, zIndex: 0, pointerEvents: "none", overflow: "visible" }}
+                    >
+                        <defs>
+                            {["ok", "clash", "picked"].map((k) => (
+                                <marker key={k} id={`${uid}-${k}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+                                    <path
+                                        d="M0,0 L8,4 L0,8 z"
+                                        fill={k === "ok" ? tokens.colorNeutralForeground3 : k === "clash" ? tokens.colorPaletteRedBorderActive : tokens.colorBrandStroke1}
+                                    />
+                                </marker>
+                            ))}
+                        </defs>
+                        {drawn.map((a) => (
+                            <g key={a.key}>
+                                <path
+                                    d={a.d}
+                                    fill="none"
+                                    stroke={colourOf(a)}
+                                    strokeWidth={a.isPicked ? 2.5 : a.clash ? 1.75 : 1.25}
+                                    strokeDasharray={a.clash && !a.isPicked ? "4 3" : undefined}
+                                    markerEnd={`url(#${uid}-${a.isPicked ? "picked" : a.clash ? "clash" : "ok"})`}
+                                />
+                                {/* A wide, invisible line that is easy to click. */}
+                                <path
+                                    data-print-hide=""
+                                    d={a.d}
+                                    fill="none"
+                                    stroke="transparent"
+                                    strokeWidth={10}
+                                    style={{ pointerEvents: p.linksEditable || p.editable ? "stroke" : "none", cursor: "pointer" }}
+                                    onClick={() => setPicked(a.isPicked ? undefined : { from: a.from, to: a.to })}
+                                >
+                                    <title>{`${a.names[1]}: ${a.text}`}</title>
+                                </path>
+                            </g>
+                        ))}
+                    </svg>
+                )}
+                {sel && (
+                    <div data-print-hide="" className={st.unlink} style={{ left: `${NAME_W + sel.mid.x}px`, top: `${HEAD_H + sel.mid.y}px` }} role="group" aria-label={sel.text}>
+                        <span>{sel.text}</span>
+                        {p.linksEditable && (
+                            <Button
+                                size="small"
+                                appearance="subtle"
+                                aria-label={s("Unlink").replace("{0}", sel.names[1]).replace("{1}", sel.names[0])}
+                                title={s("Unlink").replace("{0}", sel.names[1]).replace("{1}", sel.names[0])}
+                                onClick={() => {
+                                    p.onUnlink(sel.to);
+                                    setPicked(undefined);
+                                }}
+                            >
+                                ✕
+                            </Button>
+                        )}
+                    </div>
+                )}
+                {linking && (
+                    <svg
+                        data-print-hide=""
+                        width={NAME_W + width}
+                        height={HEAD_H + lines.length * ROW_H}
+                        style={{ position: "absolute", left: 0, top: 0, zIndex: 7, pointerEvents: "none", overflow: "visible" }}
+                    >
+                        {(() => {
+                            const ft = p.tasks.find((t) => t.id === linking.from);
+                            const row = rowOf.get(linking.from);
+                            if (!ft || row === undefined) return null;
+                            const sx = NAME_W + (ft.milestone ? x(ft.start) + 8 : x(ft.end));
+                            const sy = HEAD_H + row * ROW_H + ROW_H / 2;
+                            return (
+                                <path
+                                    d={`M${sx},${sy} L${linking.x},${linking.y}`}
+                                    stroke={tokens.colorBrandStroke1}
+                                    strokeWidth={2}
+                                    strokeDasharray="5 3"
+                                    markerEnd={`url(#${uid}-picked)`}
+                                    fill="none"
+                                />
+                            );
+                        })()}
+                    </svg>
+                )}
+            </>
         );
     };
 
@@ -673,7 +936,7 @@ export const GanttView: React.FC<GanttProps> = (p) => {
     return (
         // Pin the width: the host lays controls out with flexbox, where a wide timeline would otherwise stretch the form.
         <FluentProvider theme={p.theme} style={{ height: p.height ? `${p.height}px` : undefined, width: p.width ? `${p.width}px` : "100%", minWidth: 0, maxWidth: "100%" }}>
-            <div className={st.root} style={{ height: p.height ? `${p.height}px` : "520px" }}>
+            <div ref={rootRef} className={st.root} style={{ height: p.height ? `${p.height}px` : "520px" }} onKeyDown={onRootKey}>
                 <div className={st.toolbar}>
                     <div className={st.zoom} role="group" aria-label={s("Zoom_Label")}>
                         {ZOOMS.map((z) => (
@@ -701,7 +964,34 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                         onChange={(_, d) => setQuery(d.value)}
                         onKeyDown={(e) => e.key === "Escape" && setQuery("")}
                     />
-                    {p.grouped && (
+                    {p.canCreate && (
+                        <Button size="small" icon={<PlusIcon />} onClick={() => setEditing("+")}>
+                            {s("New_Task_Button")}
+                        </Button>
+                    )}
+                    <Button size="small" appearance="subtle" icon={<PrintIcon />} onClick={exportPdf} disabled={!p.tasks.length} title={s("Export_Title")}>
+                        {s("Export")}
+                    </Button>
+                    {canEdit && (
+                        <div className={st.saveBar} role="group" aria-label={s("Changes_Label")}>
+                            <Button size="small" appearance="subtle" icon={<UndoIcon />} disabled={!p.canUndo || p.saving} onClick={p.onUndo} aria-label={s("Undo")} title={s("Undo_Title")} />
+                            <Button size="small" appearance="subtle" icon={<UndoIcon flip />} disabled={!p.canRedo || p.saving} onClick={p.onRedo} aria-label={s("Redo")} title={s("Redo_Title")} />
+                            {p.changes > 0 && (
+                                <span className={st.unsaved} role="status">
+                                    {count("Unsaved", p.changes)}
+                                </span>
+                            )}
+                            <Button size="small" appearance="subtle" disabled={!p.changes || p.saving} onClick={p.onDiscard}>
+                                {s("Discard")}
+                            </Button>
+                            <Button size="small" appearance="primary" disabled={!p.changes || p.saving} onClick={p.onSave} title={s("Save_Title")} icon={p.saving ? <Spinner size="extra-tiny" /> : undefined}>
+                                {s("Save")}
+                            </Button>
+                        </div>
+                    )}
+                </div>
+                {p.grouped && (
+                    <div className={st.toolbar}>
                         <div className={st.legend}>
                             {[...p.groups, ...(p.tasks.some((t) => !t.group) ? [""] : [])].map((g, i) => (
                                 <span key={g || "-"} className={st.chip}>
@@ -710,11 +1000,11 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                                 </span>
                             ))}
                         </div>
-                    )}
-                </div>
+                    </div>
+                )}
 
                 {p.notice && (
-                    <MessageBar intent={p.notice.intent}>
+                    <MessageBar intent={p.notice.intent} layout="multiline" style={{ flexShrink: 0 }}>
                         <MessageBarBody>{p.notice.text}</MessageBarBody>
                         <MessageBarActions
                             containerAction={
@@ -746,7 +1036,7 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                     </div>
                 ) : (
                     <div className={st.scroller} ref={scroller}>
-                        <div style={{ width: `${NAME_W + width}px`, position: "relative" }}>
+                        <div ref={chartRef} style={{ width: `${NAME_W + width}px`, position: "relative" }}>
                             <div className={st.head} style={{ height: `${HEAD_H}px`, borderBottom: `1px solid ${tokens.colorNeutralStroke2}` }}>
                                 <div className={st.corner}>{s("Task_Column")}</div>
                                 <div style={{ width: `${width}px`, flexShrink: 0 }}>
@@ -830,16 +1120,17 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                                             </div>
                                         </div>
                                     ) : (
-                                        <div key={l.task.id} className={st.row} role="listitem" style={{ zIndex: hoverId === l.task.id ? 5 : undefined }}>
-                                            <div className={st.name} title={l.task.name}>
+                                        <div key={l.task.id} className={st.row} role="listitem" style={{ zIndex: hoverId === l.task.id ? 5 : undefined, pointerEvents: "none" }}>
+                                            <div className={st.name} title={l.task.name} style={{ pointerEvents: "auto" }}>
                                                 <Link
                                                     as="button"
                                                     appearance="subtle"
                                                     tabIndex={-1}
                                                     className={st.nameText}
-                                                    style={{ paddingLeft: p.grouped ? "20px" : undefined }}
-                                                    onClick={() => p.onOpen(l.task.id)}
+                                                    style={{ paddingLeft: p.grouped ? "20px" : undefined, fontStyle: l.task.dirty ? "italic" : undefined }}
+                                                    onClick={() => openEditor(l.task.id)}
                                                 >
+                                                    {l.task.dirty ? "• " : ""}
                                                     {l.task.name}
                                                 </Link>
                                             </div>
@@ -858,6 +1149,8 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                     <span>
                         {p.editable ? s("Edit_Hint") : s("Read_Only_Hint")}
                         {p.progressEditable ? " " + s("Edit_Hint_Progress") : ""}
+                        {p.linksEditable ? " " + s("Edit_Hint_Links") : ""}
+                        {canEdit ? " " + s("Edit_Hint_Save") : ""}
                     </span>
                     {notes.map((n) => (
                         <span key={n}>{n}</span>
@@ -872,6 +1165,35 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                     )}
                 </div>
             </div>
+            {editing && (
+                <EditDialog
+                    task={editing === "+" ? undefined : p.tasks.find((t) => t.id === editing)}
+                    defaultStart={p.startKind === "datetime" ? Math.floor(p.today) + 9 / 24 : Math.floor(p.today)}
+                    tasks={p.tasks}
+                    startKind={p.startKind}
+                    endKind={p.endKind}
+                    hasEnd={p.hasEnd}
+                    hasProgress={p.progressEditable}
+                    linksEditable={p.linksEditable}
+                    canOpen={p.changes === 0}
+                    getString={s}
+                    onApply={(d) => {
+                        if (editing === "+") p.onCreate(d);
+                        else p.onEdit(editing, d);
+                        setEditing(undefined);
+                    }}
+                    onCancel={() => setEditing(undefined)}
+                    onOpen={() => {
+                        const id = editing;
+                        setEditing(undefined);
+                        p.onOpen(id);
+                    }}
+                    onRemove={() => {
+                        p.onRemoveNew(editing);
+                        setEditing(undefined);
+                    }}
+                />
+            )}
         </FluentProvider>
     );
 };
