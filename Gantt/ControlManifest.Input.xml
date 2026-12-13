@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <manifest>
-  <control namespace="KaizenAI" constructor="Gantt" version="1.2.3"
+  <control namespace="KaizenAI" constructor="Gantt" version="1.2.4"
            display-name-key="Control_Name" description-key="Control_Desc"
            control-type="virtual">
 

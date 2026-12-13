@@ -201,9 +201,12 @@ const useStyles = makeStyles({
     linkDot: {
         position: "absolute",
         top: "50%",
-        width: "10px",
-        height: "10px",
-        marginTop: "-5px",
+        width: "12px",
+        height: "12px",
+        marginTop: "-6px",
+        boxSizing: "border-box",
+        ":hover": { transform: "scale(1.3)" },
+        "::before": { content: "\"\"", position: "absolute", top: "-8px", right: "-10px", bottom: "-8px", left: "0px", borderRadius: "50%" },
         borderRadius: "50%",
         backgroundColor: tokens.colorNeutralBackground1,
         cursor: "crosshair",
@@ -338,6 +341,17 @@ export const GanttView: React.FC<GanttProps> = (p) => {
     const keyTimer = React.useRef<number>();
     const [focusId, setFocusId] = React.useState<string>();
     const [hoverId, setHoverId] = React.useState<string>();
+    // Hover ends a moment after the pointer leaves, so it can cross the gap from a bar to its link dot.
+    const hoverTimer = React.useRef<number>();
+    const hoverIn = (id: string) => {
+        window.clearTimeout(hoverTimer.current);
+        setHoverId(id);
+    };
+    const hoverOut = (id: string) => {
+        window.clearTimeout(hoverTimer.current);
+        hoverTimer.current = window.setTimeout(() => setHoverId((h) => (h === id ? undefined : h)), 450);
+    };
+    React.useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
     const [query, setQuery] = React.useState("");
     const [closed, setClosed] = React.useState<Set<string>>(() => new Set());
     const centre = React.useRef<number>();
@@ -702,8 +716,8 @@ export const GanttView: React.FC<GanttProps> = (p) => {
             onPointerMove: move,
             onPointerUp: end,
             onPointerCancel: () => setDrag(undefined),
-            onPointerEnter: () => !dragRef.current && setHoverId(t.id),
-            onPointerLeave: () => setHoverId((h) => (h === t.id ? undefined : h)),
+            onPointerEnter: () => !dragRef.current && hoverIn(t.id),
+            onPointerLeave: () => hoverOut(t.id),
             onDoubleClick: () => openEditor(t.id),
         };
         const outline = t.dirty ? { outline: `2px dashed ${tokens.colorPaletteMarigoldBorderActive}`, outlineOffset: "2px" } : {};
@@ -713,9 +727,10 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                 data-print-hide=""
                 className={st.linkDot}
                 title={s("Link_Dot")}
-                style={{ left: `${(t.milestone ? left + 8 : left + Math.max((t.end - t.start) * px, 6)) + 3}px`, border: `2px solid ${c.border}`, pointerEvents: "auto" }}
+                style={{ left: `${(t.milestone ? left + 8 : left + Math.max((t.end - t.start) * px, 6)) + 1}px`, border: `2px solid ${c.border}`, pointerEvents: "auto" }}
                 onPointerDown={(e) => linkStart(e, t.id)}
-                onPointerEnter={() => setHoverId(t.id)}
+                onPointerEnter={() => hoverIn(t.id)}
+                onPointerLeave={() => hoverOut(t.id)}
             />
         );
         const ring = focusId === t.id ? `0 0 0 2px ${tokens.colorStrokeFocus2}` : undefined;
@@ -786,7 +801,7 @@ export const GanttView: React.FC<GanttProps> = (p) => {
                 {linkDot}
                 {(!inside || tag) && (
                     // Leave room for a dependency arrow leaving the bar end before the name starts.
-                    <span className={st.outside} style={{ left: `${left + w + (hasNext.has(t.id) ? 16 : 6)}px` }}>
+                    <span className={st.outside} style={{ left: `${left + w + (hasNext.has(t.id) || p.linksEditable ? 20 : 6)}px` }}>
                         {!inside && t.name}
                         {tag}
                     </span>

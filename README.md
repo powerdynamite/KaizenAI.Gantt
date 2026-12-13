@@ -61,7 +61,7 @@ The chart loads up to 250 rows at a time, with a "Load more" link for the rest.
 
 ## Install
 
-Import `KaizenAI_Gantt_1_2_3_managed.zip` from the release, then add the control to a subgrid on a form
+Import `KaizenAI_Gantt_1_2_4_managed.zip` from the release, then add the control to a subgrid on a form
 (or to a table's views) and map the columns.
 
 Changing dates needs write access to the rows. If a save is refused (security, a business rule, a plugin),
