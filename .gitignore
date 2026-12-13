@@ -1,0 +1,10 @@
+/node_modules
+**/generated
+/out
+/bin
+/obj
+/solution
+
+/release
+/GanttSolution/bin
+/GanttSolution/obj

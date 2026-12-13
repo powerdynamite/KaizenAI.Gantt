@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<manifest>
+  <control namespace="KaizenAI" constructor="Gantt" version="1.0.2"
+           display-name-key="Control_Name" description-key="Control_Desc"
+           control-type="virtual">
+
+    <!-- Any view of any table. The first column of the view names each bar. -->
+    <data-set name="tasks" display-name-key="Tasks_Name">
+      <property-set name="start" display-name-key="Start_Name" description-key="Start_Desc"
+                    of-type-group="dates" usage="bound" required="true" />
+      <property-set name="end" display-name-key="End_Name" description-key="End_Desc"
+                    of-type-group="dates" usage="bound" required="false" />
+      <property-set name="progress" display-name-key="Progress_Name" description-key="Progress_Desc"
+                    of-type-group="numbers" usage="bound" required="false" />
+      <property-set name="group" display-name-key="Group_Name" description-key="Group_Desc"
+                    of-type-group="labels" usage="bound" required="false" />
+    </data-set>
+
+    <type-group name="dates">
+      <type>DateAndTime.DateOnly</type>
+      <type>DateAndTime.DateAndTime</type>
+    </type-group>
+    <type-group name="numbers">
+      <type>Whole.None</type>
+      <type>Decimal</type>
+      <type>FP</type>
+    </type-group>
+    <type-group name="labels">
+      <type>SingleLine.Text</type>
+      <type>OptionSet</type>
+      <type>TwoOptions</type>
+      <type>Lookup.Simple</type>
+    </type-group>
+
+    <property name="zoom" display-name-key="Zoom_Name" description-key="Zoom_Desc"
+              of-type="Enum" usage="input" required="false" default-value="week">
+      <value name="day" display-name-key="Zoom_Day">day</value>
+      <value name="week" display-name-key="Zoom_Week">week</value>
+      <value name="month" display-name-key="Zoom_Month">month</value>
+    </property>
+    <property name="allowEdit" display-name-key="Edit_Name" description-key="Edit_Desc"
+              of-type="Enum" usage="input" required="false" default-value="yes">
+      <value name="yes" display-name-key="Option_Yes">yes</value>
+      <value name="no" display-name-key="Option_No">no</value>
+    </property>
+
+    <resources>
+      <code path="index.ts" order="1" />
+      <platform-library name="React" version="16.14.0" />
+      <platform-library name="Fluent" version="9.46.2" />
+      <resx path="strings/Gantt.1033.resx" version="1.0.0" />
+    </resources>
+
+    <feature-usage>
+      <uses-feature name="WebAPI" required="true" />
+    </feature-usage>
+  </control>
+</manifest>

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="Control_Name" xml:space="preserve"><value>Gantt (KaizenAI)</value></data>
+  <data name="Control_Desc" xml:space="preserve"><value>Shows the rows of a view as bars on a timeline. Drag a bar to change its dates; click it to open the row.</value></data>
+  <data name="Tasks_Name" xml:space="preserve"><value>Rows</value></data>
+  <data name="Start_Name" xml:space="preserve"><value>Start</value></data>
+  <data name="Start_Desc" xml:space="preserve"><value>Where each bar starts. Rows without a start are listed under the chart, not drawn.</value></data>
+  <data name="End_Name" xml:space="preserve"><value>End</value></data>
+  <data name="End_Desc" xml:space="preserve"><value>Where each bar ends. Leave out, or leave empty on a row, for a milestone (a diamond).</value></data>
+  <data name="Progress_Name" xml:space="preserve"><value>Progress</value></data>
+  <data name="Progress_Desc" xml:space="preserve"><value>Optional. Percent done (0 to 100, or 0 to 1), shown as a darker fill.</value></data>
+  <data name="Group_Name" xml:space="preserve"><value>Group</value></data>
+  <data name="Group_Desc" xml:space="preserve"><value>Optional. Rows are grouped under this column and coloured by it, for example Owner or Phase.</value></data>
+  <data name="Zoom_Name" xml:space="preserve"><value>Starting zoom</value></data>
+  <data name="Zoom_Desc" xml:space="preserve"><value>Days, weeks or months. People can change it on the chart.</value></data>
+  <data name="Zoom_Day" xml:space="preserve"><value>Days</value></data>
+  <data name="Zoom_Week" xml:space="preserve"><value>Weeks</value></data>
+  <data name="Zoom_Month" xml:space="preserve"><value>Months</value></data>
+  <data name="Edit_Name" xml:space="preserve"><value>Allow changing dates</value></data>
+  <data name="Edit_Desc" xml:space="preserve"><value>Yes: drag a bar, its edges or use the arrow keys to change dates. Each change saves at once and can be undone.</value></data>
+  <data name="Option_Yes" xml:space="preserve"><value>Yes</value></data>
+  <data name="Option_No" xml:space="preserve"><value>No</value></data>
+  <data name="Today" xml:space="preserve"><value>Today</value></data>
+  <data name="Zoom_Label" xml:space="preserve"><value>Zoom</value></data>
+  <data name="Empty" xml:space="preserve"><value>Nothing to show: this view has no rows.</value></data>
+  <data name="No_Start_Column" xml:space="preserve"><value>Choose a Start column for this control, so it knows where to draw each bar.</value></data>
+  <data name="Not_Shown_One" xml:space="preserve"><value>1 row has no start date, so it is not on the chart.</value></data>
+  <data name="Not_Shown_Many" xml:space="preserve"><value>{0} rows have no start date, so they are not on the chart.</value></data>
+  <data name="Bad_End_One" xml:space="preserve"><value>1 row ends before it starts; it is shown as a milestone.</value></data>
+  <data name="Bad_End_Many" xml:space="preserve"><value>{0} rows end before they start; they are shown as milestones.</value></data>
+  <data name="More" xml:space="preserve"><value>Showing the first {0} rows.</value></data>
+  <data name="Load_More" xml:space="preserve"><value>Load more</value></data>
+  <data name="Saving" xml:space="preserve"><value>Saving…</value></data>
+  <data name="Saved" xml:space="preserve"><value>{0}: now {1}.</value></data>
+  <data name="Undo" xml:space="preserve"><value>Undo</value></data>
+  <data name="Undone" xml:space="preserve"><value>{0}: changed back.</value></data>
+  <data name="Save_Failed" xml:space="preserve"><value>Could not save {0}: {1}</value></data>
+  <data name="Read_Only_Hint" xml:space="preserve"><value>Click a bar to open the row.</value></data>
+  <data name="Edit_Hint" xml:space="preserve"><value>Click a bar to open the row. Drag it, or its ends, to change the dates. With a bar focused: arrow keys move it a day, Shift + arrows change its end.</value></data>
+  <data name="Bar_Label" xml:space="preserve"><value>{0}: {1}.</value></data>
+  <data name="Milestone_Label" xml:space="preserve"><value>{0}: milestone on {1}.</value></data>
+  <data name="Days_One" xml:space="preserve"><value>1 day</value></data>
+  <data name="Days_Many" xml:space="preserve"><value>{0} days</value></data>
+  <data name="Hours_One" xml:space="preserve"><value>1 hour</value></data>
+  <data name="Hours_Many" xml:space="preserve"><value>{0} hours</value></data>
+  <data name="Done" xml:space="preserve"><value>{0}% done</value></data>
+  <data name="No_Group" xml:space="preserve"><value>(No group)</value></data>
+  <data name="Task_Column" xml:space="preserve"><value>Name</value></data>
+</root>
+
