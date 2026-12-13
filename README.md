@@ -4,7 +4,7 @@ A free PCF control that turns any Dataverse view into a Gantt chart. Each row be
 date columns. Drag a bar to change its dates, click it to open the row.
 
 - **Any table, any view.** Put it on a subgrid or a table's grid, then pick which columns are Start, End,
-  Progress and Group. The view's first column names the bars, and the view's filter and sort still apply.
+  Progress and Group. The view's first column names the bars, and the view's filter still applies.
 - **Days, weeks, months or quarters.** Switch the zoom on the chart, or press **Fit** to see the whole plan at once
   (it can also be the starting zoom). The "Today" button jumps back to a red line on today. Weekends are shaded.
 - **Dependencies.** Map a "Depends on" lookup (a row of the same table) and arrows join each row to the one it
