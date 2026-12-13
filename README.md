@@ -1,7 +1,9 @@
 # Gantt by KaizenAI
 
 A free PCF control that turns any Dataverse view into a Gantt chart. Each row becomes a bar between two
-date columns. Drag a bar to change its dates, click it to open the row.
+date columns. Drag bars, draw links, edit tasks and add new ones, then press Save. Export the plan to PDF.
+
+![Gantt chart: tasks grouped by phase, with dependency arrows and a today line](images/gantt.png)
 
 - **Any table, any view.** Put it on a subgrid or a table's grid, then pick which columns are Start, End,
   Progress and Group. The view's first column names the bars, and the view's filter still applies.
